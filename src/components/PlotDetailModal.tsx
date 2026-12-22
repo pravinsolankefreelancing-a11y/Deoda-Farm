@@ -18,6 +18,7 @@ import {
   formatINR,
   formatNumber,
 } from '../utils/formatters';
+import { getPlotColorMeaning } from '../utils/plotColors';
 
 interface PlotDetailModalProps {
   plot: MergedPlot;
@@ -118,6 +119,16 @@ export function PlotDetailModal({ plot, onClose }: PlotDetailModalProps) {
               >
                 {t.status[plot.status]}
               </span>
+              {plot.color && (
+                <span className="inline-flex items-center gap-1.5 text-xs text-slate-300">
+                  <span
+                    className="w-2.5 h-2.5 rounded-sm shrink-0"
+                    style={{ backgroundColor: plot.color }}
+                    aria-hidden="true"
+                  />
+                  <span>{getPlotColorMeaning(plot.color, lang, settings.colorLegend)}</span>
+                </span>
+              )}
             </div>
           </div>
 

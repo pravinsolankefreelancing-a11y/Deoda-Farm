@@ -134,6 +134,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     cadPdfUrl: PROJECT_META.cadPdfUrl,
     defaultMapTheme: 'dark',
     showPrices: true,
+    colorLegend: {},
   });
   const [inquiries, setInquiries] = useState<BuyerInquiry[]>([]);
   const [ghlConfigured, setGhlConfigured] = useState(false);
@@ -212,6 +213,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
           cadPdfUrl: typeof s.cadPdfUrl === 'string' && s.cadPdfUrl.trim() ? s.cadPdfUrl : prev.cadPdfUrl,
           defaultMapTheme: s.defaultMapTheme === 'light' ? 'light' : 'dark',
           showPrices: s.showPrices !== false,
+          colorLegend:
+            s.colorLegend && typeof s.colorLegend === 'object' && !Array.isArray(s.colorLegend)
+              ? (s.colorLegend as Record<string, string>)
+              : prev.colorLegend ?? {},
         }));
       }
     } catch (err) {

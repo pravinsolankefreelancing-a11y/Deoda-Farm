@@ -31,8 +31,49 @@ export function isValidPlotColorHex(value?: string | null): value is string {
   return /^#[0-9a-fA-F]{6}$/.test(value.trim());
 }
 
+export function normalizeColorHex(value?: string | null): string | null {
+  if (!value || typeof value !== 'string') return null;
+  const trimmed = value.trim().toLowerCase();
+  return /^#[0-9a-f]{6}$/.test(trimmed) ? trimmed : null;
+}
+
 export function getPlotColorName(hex: string, lang: 'en' | 'mr'): string {
   const match = STANDARD_PLOT_COLORS.find((c) => c.hex.toLowerCase() === hex.toLowerCase());
   if (!match) return hex;
   return lang === 'mr' ? match.labelMr : match.labelEn;
+}
+
+export function getPlotColorMeaning(
+  hex: string,
+  lang: 'en' | 'mr',
+  colorLegend?: Record<string, string>
+): string {
+  const norm = normalizeColorHex(hex);
+  if (norm && colorLegend) {
+    const custom = colorLegend[norm];
+    if (typeof custom === 'string' && custom.trim()) {
+      return custom.trim();
+    }
+  }
+  return getPlotColorName(hex, lang);
+}
+
+export function getUsedPlotColors(plots: { color?: string }[]): string[] {
+  const seen = new Set<string>();
+  for (const p of plots) {
+    const norm = normalizeColorHex(p.color);
+    if (norm) seen.add(norm);
+  }
+  const ordered: string[] = [];
+  for (const swatch of STANDARD_PLOT_COLORS) {
+    const lower = swatch.hex.toLowerCase();
+    if (seen.has(lower)) {
+      ordered.push(lower);
+      seen.delete(lower);
+    }
+  }
+  for (const extra of seen) {
+    ordered.push(extra);
+  }
+  return ordered;
 }

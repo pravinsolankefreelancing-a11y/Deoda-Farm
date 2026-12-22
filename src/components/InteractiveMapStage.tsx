@@ -1,9 +1,10 @@
-import { useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { Compass, Image, MapPin, Minus, Pause, Play, Plus, RotateCcw } from 'lucide-react';
 import { CameraHandle, Masterplan3D } from './Masterplan3D';
 import { InfoDrawerTab, MapTheme, MergedPlot, PlotStatus } from '../types';
 import { useApp } from '../context/AppContext';
 import { getT } from '../data/translations';
+import { getPlotColorMeaning, getUsedPlotColors, normalizeColorHex } from '../utils/plotColors';
 
 interface InteractiveMapStageProps {
   selectedPlotId: string | null;
@@ -22,15 +23,25 @@ export function InteractiveMapStage({
   cameraRef,
   className = 'h-[620px]',
 }: InteractiveMapStageProps) {
-  const { lang, plots, counts } = useApp();
+  const { lang, plots, counts, settings } = useApp();
   const t = getT(lang);
 
   const [viewMode, setViewMode] = useState<'3d' | '2d'>('3d');
   const [statusFilter, setStatusFilter] = useState<PlotStatus | 'all'>('all');
+  const [colorFilter, setColorFilter] = useState<string | null>(null);
   const [showOverlay, setShowOverlay] = useState(true);
   const [autoOrbit, setAutoOrbit] = useState(false);
   const [telemetry, setTelemetry] = useState({ azimuthDeg: 0, zoomPct: 100 });
   const internalCamRef = useRef<CameraHandle | null>(null);
+
+  const colorLegendItems = useMemo(() => {
+    const used = getUsedPlotColors(plots);
+    return used.map((hex) => ({
+      hex,
+      label: getPlotColorMeaning(hex, lang, settings.colorLegend),
+      count: plots.filter((p) => normalizeColorHex(p.color) === hex).length,
+    }));
+  }, [plots, lang, settings.colorLegend]);
 
   const activeCamRef = cameraRef || internalCamRef;
   const isDark = theme === 'dark';
@@ -50,6 +61,7 @@ export function InteractiveMapStage({
 
   const handleResetAll = () => {
     setStatusFilter('all');
+    setColorFilter(null);
     setShowOverlay(true);
     setAutoOrbit(false);
     activeCamRef.current?.setAutoRotate(false);
@@ -71,6 +83,7 @@ export function InteractiveMapStage({
         plots={plots}
         selectedPlotId={selectedPlotId}
         statusFilter={statusFilter}
+        colorFilter={colorFilter}
         showOverlay={showOverlay}
         theme={theme}
         viewMode={viewMode}
@@ -199,14 +212,53 @@ export function InteractiveMapStage({
           })}
         </div>
 
+        {colorLegendItems.length > 0 && (
+          <div className="mt-2.5 pt-2 border-t border-slate-500/20 space-y-1 max-h-36 overflow-y-auto">
+            <div className={`px-2 text-[10px] font-semibold uppercase tracking-wider ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+              {t.mapSection.colorLegendTitle}
+            </div>
+            {colorLegendItems.map((item) => {
+              const active = colorFilter === item.hex;
+              return (
+                <button
+                  key={item.hex}
+                  type="button"
+                  onClick={() => setColorFilter((prev) => (prev === item.hex ? null : item.hex))}
+                  className={`w-full flex items-center justify-between gap-2 px-2.5 py-1 rounded-lg text-xs transition-colors cursor-pointer ${
+                    active
+                      ? isDark
+                        ? 'bg-slate-800 text-white ring-1 ring-slate-500'
+                        : 'bg-slate-200 text-slate-900 ring-1 ring-slate-400'
+                      : isDark
+                        ? 'hover:bg-slate-800/70 text-slate-300'
+                        : 'hover:bg-slate-100 text-slate-700'
+                  }`}
+                >
+                  <span className="flex items-center gap-2 min-w-0">
+                    <span
+                      className="w-2.5 h-2.5 rounded-sm shrink-0"
+                      style={{ backgroundColor: item.hex }}
+                    />
+                    <span className="truncate">{item.label}</span>
+                  </span>
+                  <span className="font-mono-num font-semibold shrink-0">{item.count}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
         <div className="mt-2.5 pt-2 border-t border-slate-500/20 flex items-center justify-between text-[11px]">
           <span className={isDark ? 'text-slate-400' : 'text-slate-600'}>
             {t.kpi.totalPlots}: <strong className="font-mono-num">{counts.total}</strong>
           </span>
-          {statusFilter !== 'all' && (
+          {(statusFilter !== 'all' || colorFilter !== null) && (
             <button
               type="button"
-              onClick={() => setStatusFilter('all')}
+              onClick={() => {
+                setStatusFilter('all');
+                setColorFilter(null);
+              }}
               className="text-emerald-500 hover:text-emerald-400 font-semibold cursor-pointer whitespace-nowrap"
             >
               {t.mapSection.showAll}

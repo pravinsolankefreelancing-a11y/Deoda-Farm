@@ -69,6 +69,8 @@ export const TRANSLATIONS = {
       liveStatus: 'Live Plot Status',
       webglFallbackNotice: 'Interactive 2D CAD SVG View (WebGL unavailable in this browser)',
       clickHint: 'Click plot for blueprint · Drag to orbit · Scroll to zoom',
+      colorLegendTitle: 'Plot Color Key',
+      allColors: 'All Colors',
     },
     areaSection: {
       kicker: 'Official Engineering Record',
@@ -156,6 +158,8 @@ export const TRANSLATIONS = {
       indicativeNote: 'Indicative only',
       inquirePlotBtn: 'WhatsApp This Plot',
       bookVisitBtn: 'Schedule Visit',
+      filterByColor: 'Color:',
+      allColors: 'All Colors',
     },
     visitForm: {
       kicker: 'Direct Sales Desk',
@@ -214,6 +218,7 @@ export const TRANSLATIONS = {
       formSuccess: 'Thank you! Your site visit request has been saved. Our sales desk will call you shortly.',
       formError: 'Please enter a valid name and mobile number.',
       notesTitle: 'Developer Remarks',
+      colorLabel: 'Plot Category',
     },
     schedule: {
       title: 'All 54 Plots Schedule',
@@ -229,6 +234,7 @@ export const TRANSLATIONS = {
       colStatus: 'Status',
       colEst: 'Est. Value',
       noResults: 'No plots match your filter.',
+      filterAllColors: 'All Colors',
     },
     admin: {
       title: 'Live Inventory Console',
@@ -327,6 +333,12 @@ export const TRANSLATIONS = {
       ghlSynced: 'GHL Synced',
       ghlFailed: 'GHL Sync Failed',
       ghlLocal: 'Local Only',
+      colorLegendBtn: 'Color Meanings',
+      colorLegendTitle: 'Plot Color Meanings',
+      colorLegendHint: 'Assign a meaning to each color (e.g., Corner Premium, Investor Hold, Phase 1). These labels appear in plot filters, cards, and map legends.',
+      colorLegendPlaceholder: 'Meaning (optional)',
+      saveColorLegend: 'Save Color Meanings',
+      filterAllColors: 'All Colors',
     },
     footer: {
       tagline: 'Sanctioned residential plotted layout at Village Etkheda, Paithan Road, Aurangabad.',
@@ -419,6 +431,8 @@ export const TRANSLATIONS = {
       liveStatus: 'भूखंडाची थेट स्थिती',
       webglFallbackNotice: 'परस्परसंवादी २डी CAD SVG दृश्य (या ब्राउझरमध्ये WebGL उपलब्ध नाही)',
       clickHint: 'तपशिलासाठी क्लिक करा · फिरवण्यासाठी ड्रॅग करा · झूमसाठी स्क्रोल करा',
+      colorLegendTitle: 'रंग वर्गवारी',
+      allColors: 'सर्व रंग',
     },
     areaSection: {
       kicker: 'अधिकृत अभियांत्रिकी नोंद',
@@ -506,6 +520,8 @@ export const TRANSLATIONS = {
       indicativeNote: 'फक्त अंदाजासाठी',
       inquirePlotBtn: 'व्हॉट्सअ‍ॅप चौकशी',
       bookVisitBtn: 'साइट व्हिजिट बुक करा',
+      filterByColor: 'रंग:',
+      allColors: 'सर्व रंग',
     },
     visitForm: {
       kicker: 'थेट विक्री कार्यालय',
@@ -564,6 +580,7 @@ export const TRANSLATIONS = {
       formSuccess: 'धन्यवाद! तुमची साइट व्हिजिट विनंती नोंदवली गेली आहे. आमचे प्रतिनिधी लवकरच संपर्क साधतील.',
       formError: 'कृपया वैध नाव आणि मोबाईल क्रमांक भरा.',
       notesTitle: 'विकासकाच्या टिपा',
+      colorLabel: 'भूखंड प्रकार',
     },
     schedule: {
       title: 'सर्व ५४ भूखंडांची यादी',
@@ -579,6 +596,7 @@ export const TRANSLATIONS = {
       colStatus: 'स्थिती',
       colEst: 'अंदाजे किंमत',
       noResults: 'कोणतेही भूखंड जुळले नाहीत.',
+      filterAllColors: 'सर्व रंग',
     },
     admin: {
       title: 'थेट इन्व्हेंटरी व्यवस्थापन',
@@ -677,6 +695,12 @@ export const TRANSLATIONS = {
       ghlSynced: 'GHL सिंक झाले',
       ghlFailed: 'GHL सिंक अयशस्वी',
       ghlLocal: 'फक्त स्थानिक',
+      colorLegendBtn: 'रंगांचे अर्थ',
+      colorLegendTitle: 'भूखंड रंगांचे अर्थ',
+      colorLegendHint: 'प्रत्येक रंगासाठी अर्थ लिहा (उदा. कॉर्नर प्रीमियम, गुंतवणूक होल्ड, टप्पा १). हे अर्थ फिल्टर, कार्ड आणि नकाशावर दिसतील.',
+      colorLegendPlaceholder: 'अर्थ (ऐच्छिक)',
+      saveColorLegend: 'रंगांचे अर्थ जतन करा',
+      filterAllColors: 'सर्व रंग',
     },
     footer: {
       tagline: 'गाव इटखेडा, पैठण रोड, औरंगाबाद येथील मंजूर निवासी भूखंड प्रकल्प.',

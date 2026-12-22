@@ -59,6 +59,7 @@ export interface StoredSettings {
   cadPdfUrl?: string;
   defaultMapTheme?: 'dark' | 'light';
   showPrices: boolean;
+  colorLegend?: Record<string, string>;
   updatedAt: string;
 }
 
@@ -138,11 +139,30 @@ export const DEFAULT_SETTINGS: StoredSettings = {
   cadPdfUrl: '/assets/aistudio/Gut_no._18_Layout_3cf1792c.pdf',
   defaultMapTheme: 'dark',
   showPrices: true,
+  colorLegend: {},
   updatedAt: new Date().toISOString(),
 };
 
 function sanitizeOptionalText(value: unknown, maxLen: number): string {
   return typeof value === 'string' ? value.trim().slice(0, maxLen) : '';
+}
+
+function normalizeColorLegend(raw: unknown): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return out;
+  }
+  let count = 0;
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (count >= 20) break;
+    const hex = k.trim().toLowerCase();
+    if (!HEX_COLOR_RE.test(hex)) continue;
+    const label = sanitizeOptionalText(v, 60);
+    if (!label) continue;
+    out[hex] = label;
+    count++;
+  }
+  return out;
 }
 
 function isSafeHttpUrl(raw: string): boolean {
@@ -218,6 +238,7 @@ export function normalizeSettings(raw: unknown): StoredSettings {
     cadPdfUrl: isSafePdfUrl(pdfUrl) ? pdfUrl || DEFAULT_SETTINGS.cadPdfUrl : DEFAULT_SETTINGS.cadPdfUrl,
     defaultMapTheme: s.defaultMapTheme === 'light' ? 'light' : 'dark',
     showPrices: s.showPrices !== false,
+    colorLegend: normalizeColorLegend(s.colorLegend),
     updatedAt: typeof s.updatedAt === 'string' ? s.updatedAt : DEFAULT_SETTINGS.updatedAt,
   };
 }
@@ -834,6 +855,10 @@ export async function handleApiRequest(
         cadPdfUrl: cadPdfUrl || DEFAULT_SETTINGS.cadPdfUrl,
         defaultMapTheme: body.defaultMapTheme === 'light' ? 'light' : 'dark',
         showPrices: typeof body.showPrices === 'boolean' ? body.showPrices : store.settings.showPrices !== false,
+        colorLegend:
+          body.colorLegend !== undefined
+            ? normalizeColorLegend(body.colorLegend)
+            : normalizeColorLegend(store.settings.colorLegend),
         updatedAt: new Date().toISOString(),
       };
       await adapter.save(store);

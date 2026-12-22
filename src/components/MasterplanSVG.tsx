@@ -12,6 +12,7 @@ interface MasterplanSVGProps {
   plots: MergedPlot[];
   selectedPlotId: string | null;
   statusFilter: PlotStatus | 'all';
+  colorFilter?: string | null;
   showOverlay: boolean;
   theme: MapTheme;
   onSelectPlot: (plot: MergedPlot) => void;
@@ -26,6 +27,7 @@ export function MasterplanSVG({
   plots,
   selectedPlotId,
   statusFilter,
+  colorFilter = null,
   showOverlay,
   theme,
   onSelectPlot,
@@ -237,7 +239,9 @@ export function MasterplanSVG({
         {/* All 54 Plots */}
         {plots.map((plot) => {
           const isSelected = selectedPlotId === plot.id;
-          const isDimmed = statusFilter !== 'all' && plot.status !== statusFilter;
+          const colorMiss =
+            colorFilter !== null && (plot.color?.toLowerCase() ?? '') !== colorFilter.toLowerCase();
+          const isDimmed = (statusFilter !== 'all' && plot.status !== statusFilter) || colorMiss;
           return (
             <g
               key={plot.id}

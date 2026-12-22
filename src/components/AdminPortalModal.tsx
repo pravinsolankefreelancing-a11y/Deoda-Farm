@@ -11,12 +11,17 @@ import {
   ArrowLeft,
   Power,
   Users,
+  Tag,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { getT } from '../data/translations';
 import { MapTheme, PlotStatus, UserRole } from '../types';
 import { formatNumber } from '../utils/formatters';
-import { STANDARD_PLOT_COLORS } from '../utils/plotColors';
+import {
+  getPlotColorMeaning,
+  normalizeColorHex,
+  STANDARD_PLOT_COLORS,
+} from '../utils/plotColors';
 
 interface AdminPortalModalProps {
   onClose?: () => void;
@@ -71,6 +76,12 @@ export function AdminPortalModal({
   // Inventory tab state
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<'all' | PlotStatus>('all');
+  const [colorFilter, setColorFilter] = useState<string>('all');
+  const [showLegendEditor, setShowLegendEditor] = useState(false);
+  const [legendDraft, setLegendDraft] = useState<Record<string, string>>(settings.colorLegend ?? {});
+  const [legendSaving, setLegendSaving] = useState(false);
+  const [legendSaved, setLegendSaved] = useState(false);
+  const [legendErr, setLegendErr] = useState('');
   const [rateDrafts, setRateDrafts] = useState<Record<string, string>>({});
   const [savingPlotId, setSavingPlotId] = useState<string | null>(null);
   const [savedPlotId, setSavedPlotId] = useState<string | null>(null);
@@ -143,16 +154,28 @@ export function AdminPortalModal({
     setCadPdfUrl(settings.cadPdfUrl ?? '');
     setDefaultMapTheme(settings.defaultMapTheme ?? 'dark');
     setShowPrices(settings.showPrices !== false);
+    setLegendDraft(settings.colorLegend ?? {});
   }, [settings]);
 
   const filteredPlots = useMemo(() => {
     const q = search.trim().toLowerCase();
     return plots.filter((p) => {
       if (filter !== 'all' && p.status !== filter) return false;
+      if (colorFilter === 'none' && p.color) return false;
+      if (
+        colorFilter !== 'all' &&
+        colorFilter !== 'none' &&
+        normalizeColorHex(p.color) !== colorFilter
+      ) {
+        return false;
+      }
       if (!q) return true;
-      return p.plotNumber.toLowerCase().includes(q);
+      const colorText = p.color
+        ? getPlotColorMeaning(p.color, lang, settings.colorLegend).toLowerCase()
+        : '';
+      return p.plotNumber.toLowerCase().includes(q) || (colorText && colorText.includes(q));
     });
-  }, [plots, search, filter]);
+  }, [plots, search, filter, colorFilter, lang, settings.colorLegend]);
 
   const handleAuthSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -274,11 +297,36 @@ export function AdminPortalModal({
         cadPdfUrl,
         defaultMapTheme,
         showPrices,
+        colorLegend: legendDraft,
       });
       setSettingsSaved(true);
       setTimeout(() => setSettingsSaved(false), 2500);
     } catch (err) {
       setSettingsErr(err instanceof Error ? err.message : 'Failed to save settings.');
+    }
+  };
+
+  const handleSaveColorLegend = async (e: FormEvent) => {
+    e.preventDefault();
+    setLegendErr('');
+    setLegendSaving(true);
+    try {
+      const cleaned: Record<string, string> = {};
+      for (const swatch of STANDARD_PLOT_COLORS) {
+        const key = swatch.hex.toLowerCase();
+        const val = (legendDraft[key] ?? '').trim().slice(0, 60);
+        if (val) cleaned[key] = val;
+      }
+      await saveSettings({
+        ...settings,
+        colorLegend: cleaned,
+      });
+      setLegendSaved(true);
+      setTimeout(() => setLegendSaved(false), 2500);
+    } catch (err) {
+      setLegendErr(err instanceof Error ? err.message : 'Failed to save color meanings.');
+    } finally {
+      setLegendSaving(false);
     }
   };
 
@@ -627,7 +675,85 @@ export function AdminPortalModal({
                     <option value="booked">{t.status.booked}</option>
                     <option value="sold">{t.status.sold}</option>
                   </select>
+                  <select
+                    value={colorFilter}
+                    onChange={(e) => setColorFilter(e.target.value)}
+                    className="px-3 py-2 rounded-lg bg-[#04070f] border border-slate-700 text-xs text-white focus:outline-none focus:border-emerald-500"
+                  >
+                    <option value="all">{t.admin.filterAllColors}</option>
+                    <option value="none">{t.admin.defaultColor}</option>
+                    {STANDARD_PLOT_COLORS.map((sw) => {
+                      const hex = sw.hex.toLowerCase();
+                      const count = plots.filter((p) => normalizeColorHex(p.color) === hex).length;
+                      const label = getPlotColorMeaning(hex, lang, settings.colorLegend);
+                      return (
+                        <option key={hex} value={hex}>
+                          {label} ({count})
+                        </option>
+                      );
+                    })}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => setShowLegendEditor((v) => !v)}
+                    className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border text-xs font-semibold transition-colors cursor-pointer ${
+                      showLegendEditor
+                        ? 'bg-emerald-500 text-slate-950 border-emerald-500'
+                        : 'bg-[#04070f] border-slate-700 text-slate-200 hover:border-emerald-500/70'
+                    }`}
+                  >
+                    <Tag className="w-3.5 h-3.5" />
+                    <span>{t.admin.colorLegendBtn}</span>
+                  </button>
                 </div>
+
+                {showLegendEditor && (
+                  <form
+                    onSubmit={handleSaveColorLegend}
+                    className="rounded-xl bg-[#0b1326] border border-slate-800 p-4 space-y-3"
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div>
+                        <h3 className="text-xs font-bold text-white">{t.admin.colorLegendTitle}</h3>
+                        <p className="text-[11px] text-slate-400 mt-0.5">{t.admin.colorLegendHint}</p>
+                      </div>
+                      <button
+                        type="submit"
+                        disabled={legendSaving}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-semibold cursor-pointer disabled:opacity-60"
+                      >
+                        {legendSaved ? <Check className="w-3.5 h-3.5" /> : null}
+                        <span>{legendSaved ? t.admin.saved : t.admin.saveColorLegend}</span>
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+                      {STANDARD_PLOT_COLORS.map((swatch) => {
+                        const key = swatch.hex.toLowerCase();
+                        return (
+                          <div key={key} className="flex items-center gap-2">
+                            <span
+                              className="w-4 h-4 rounded-sm shrink-0 border border-white/20"
+                              style={{ backgroundColor: swatch.hex }}
+                              title={lang === 'mr' ? swatch.labelMr : swatch.labelEn}
+                            />
+                            <input
+                              type="text"
+                              maxLength={60}
+                              value={legendDraft[key] ?? ''}
+                              onChange={(e) =>
+                                setLegendDraft((prev) => ({ ...prev, [key]: e.target.value }))
+                              }
+                              placeholder={lang === 'mr' ? swatch.labelMr : swatch.labelEn}
+                              aria-label={`${swatch.labelEn} ${t.admin.colorLegendPlaceholder}`}
+                              className="w-full min-w-0 px-2.5 py-1.5 rounded-md bg-[#04070f] border border-slate-700 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+                            />
+                          </div>
+                        );
+                      })}
+                    </div>
+                    {legendErr && <p className="text-xs text-rose-400">{legendErr}</p>}
+                  </form>
+                )}
 
                 <div className="rounded-xl border border-slate-800 overflow-x-auto">
                   <table className="w-full text-xs text-left whitespace-nowrap">
@@ -707,8 +833,8 @@ export function AdminPortalModal({
                                       key={swatch.hex}
                                       type="button"
                                       disabled={isSaving}
-                                      title={lang === 'mr' ? swatch.labelMr : swatch.labelEn}
-                                      aria-label={`${p.plotNumber} ${swatch.labelEn}`}
+                                      title={getPlotColorMeaning(swatch.hex, lang, settings.colorLegend)}
+                                      aria-label={`${p.plotNumber} ${getPlotColorMeaning(swatch.hex, lang, settings.colorLegend)}`}
                                       onClick={() =>
                                         handleColorChange(
                                           p.id,

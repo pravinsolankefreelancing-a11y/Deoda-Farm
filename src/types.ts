@@ -94,6 +94,7 @@ export interface ProjectSettings {
   cadPdfUrl?: string;
   defaultMapTheme?: MapTheme;
   showPrices?: boolean;
+  colorLegend?: Record<string, string>;
 }
 
 export type GhlSyncStatus = 'synced' | 'failed' | 'not_configured';

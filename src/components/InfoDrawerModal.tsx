@@ -25,6 +25,11 @@ import {
   formatNumber,
   isSafeAssetOrHttpUrl,
 } from '../utils/formatters';
+import {
+  getPlotColorMeaning,
+  getUsedPlotColors,
+  normalizeColorHex,
+} from '../utils/plotColors';
 
 interface InfoDrawerModalProps {
   activeTab: InfoDrawerTab;
@@ -47,6 +52,14 @@ export function InfoDrawerModal({
   const [lightboxSrc, setLightboxSrc] = useState<{ src: string; title: string } | null>(null);
   const [scheduleSearch, setScheduleSearch] = useState('');
   const [scheduleStatus, setScheduleStatus] = useState<'all' | PlotStatus>('all');
+  const [scheduleColor, setScheduleColor] = useState<string>('all');
+
+  const colorOptions = useMemo(() => {
+    return getUsedPlotColors(plots).map((hex) => ({
+      hex,
+      label: getPlotColorMeaning(hex, lang, settings.colorLegend),
+    }));
+  }, [plots, lang, settings.colorLegend]);
 
   const filteredGallery = useMemo(() => {
     if (galleryCat === 'all') return GALLERY_ITEMS;
@@ -57,14 +70,19 @@ export function InfoDrawerModal({
     const q = scheduleSearch.trim().toLowerCase();
     return plots.filter((p) => {
       if (scheduleStatus !== 'all' && p.status !== scheduleStatus) return false;
+      if (scheduleColor !== 'all' && normalizeColorHex(p.color) !== scheduleColor) return false;
       if (!q) return true;
+      const colorText = p.color
+        ? getPlotColorMeaning(p.color, lang, settings.colorLegend).toLowerCase()
+        : '';
       return (
         p.plotNumber.toLowerCase().includes(q) ||
         p.facing.toLowerCase().includes(q) ||
-        t.facing[p.facing].toLowerCase().includes(q)
+        t.facing[p.facing].toLowerCase().includes(q) ||
+        (colorText && colorText.includes(q))
       );
     });
-  }, [plots, scheduleSearch, scheduleStatus, t]);
+  }, [plots, scheduleSearch, scheduleStatus, scheduleColor, lang, settings.colorLegend, t]);
 
   return (
     <div
@@ -318,6 +336,20 @@ export function InfoDrawerModal({
                     <option value="booked">{t.status.booked}</option>
                     <option value="sold">{t.status.sold}</option>
                   </select>
+                  {colorOptions.length > 0 && (
+                    <select
+                      value={scheduleColor}
+                      onChange={(e) => setScheduleColor(e.target.value)}
+                      className="px-3 py-2 rounded-lg bg-[#04070f] border border-slate-700 text-xs text-white focus:outline-none focus:border-emerald-500"
+                    >
+                      <option value="all">{t.schedule.filterAllColors}</option>
+                      {colorOptions.map((opt) => (
+                        <option key={opt.hex} value={opt.hex}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  )}
                 </div>
               </div>
 
@@ -358,11 +390,17 @@ export function InfoDrawerModal({
                                 <span
                                   className="w-2.5 h-2.5 rounded-sm shrink-0"
                                   style={{ backgroundColor: p.color }}
-                                  aria-hidden="true"
+                                  title={getPlotColorMeaning(p.color, lang, settings.colorLegend)}
+                                  aria-label={getPlotColorMeaning(p.color, lang, settings.colorLegend)}
                                 />
                               )}
                               <span>{p.plotNumber}</span>
                             </span>
+                            {p.color && settings.colorLegend?.[normalizeColorHex(p.color) ?? ''] && (
+                              <span className="ml-2 text-[10px] font-normal text-slate-400">
+                                {getPlotColorMeaning(p.color, lang, settings.colorLegend)}
+                              </span>
+                            )}
                             {p.isCorner && (
                               <span className="ml-2 text-[10px] font-normal text-amber-400">
                                 {lang === 'mr' ? 'कॉर्नर' : 'Corner'}

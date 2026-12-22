@@ -27,6 +27,7 @@ interface Masterplan3DProps {
   plots: MergedPlot[];
   selectedPlotId: string | null;
   statusFilter: PlotStatus | 'all';
+  colorFilter?: string | null;
   showOverlay: boolean;
   theme: MapTheme;
   viewMode: '3d' | '2d';
@@ -292,6 +293,7 @@ export function Masterplan3D({
   plots,
   selectedPlotId,
   statusFilter,
+  colorFilter = null,
   showOverlay,
   theme,
   viewMode,
@@ -307,6 +309,7 @@ export function Masterplan3D({
   const plotsRef = useRef(plots);
   const selectedRef = useRef(selectedPlotId);
   const filterRef = useRef(statusFilter);
+  const colorFilterRef = useRef(colorFilter);
   const overlayRef = useRef(showOverlay);
   const themeRef = useRef(theme);
   const viewModeRef = useRef(viewMode);
@@ -317,6 +320,7 @@ export function Masterplan3D({
   plotsRef.current = plots;
   selectedRef.current = selectedPlotId;
   filterRef.current = statusFilter;
+  colorFilterRef.current = colorFilter;
   overlayRef.current = showOverlay;
   themeRef.current = theme;
   viewModeRef.current = viewMode;
@@ -864,6 +868,7 @@ export function Masterplan3D({
       const sel = selectedRef.current;
       const hov = hoveredIdRef.current;
       const flt = filterRef.current;
+      const clrFlt = colorFilterRef.current ? colorFilterRef.current.toLowerCase() : null;
       const ov = overlayRef.current;
       const isDark = themeRef.current === 'dark';
 
@@ -873,7 +878,9 @@ export function Masterplan3D({
         entry.plot = latest;
         const isSelected = sel === latest.id;
         const isHovered = hov === latest.id;
-        const isDimmed = flt !== 'all' && latest.status !== flt;
+        const statusMiss = flt !== 'all' && latest.status !== flt;
+        const colorMiss = clrFlt !== null && (latest.color?.toLowerCase() ?? '') !== clrFlt;
+        const isDimmed = statusMiss || colorMiss;
 
         const hex = plotColorHex(latest.status, latest.color, ov, isDark, isSelected, isHovered, isDimmed);
         entry.mat.color.setHex(hex);
@@ -1257,7 +1264,7 @@ export function Masterplan3D({
 
   useEffect(() => {
     sceneSyncRef.current?.syncPlots();
-  }, [plots, selectedPlotId, statusFilter, showOverlay]);
+  }, [plots, selectedPlotId, statusFilter, colorFilter, showOverlay]);
 
   useEffect(() => {
     sceneSyncRef.current?.syncTheme();
@@ -1270,6 +1277,7 @@ export function Masterplan3D({
           plots={plots}
           selectedPlotId={selectedPlotId}
           statusFilter={statusFilter}
+          colorFilter={colorFilter}
           showOverlay={showOverlay}
           theme={theme}
           onSelectPlot={onSelectPlot}

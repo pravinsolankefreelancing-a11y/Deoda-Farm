@@ -17,6 +17,11 @@ import {
   formatNumber,
 } from '../utils/formatters';
 import { PROJECT_META } from '../data/cadData';
+import {
+  getPlotColorMeaning,
+  getUsedPlotColors,
+  normalizeColorHex,
+} from '../utils/plotColors';
 
 export type ExplorerQuickFilter = 'all' | 'available' | 'corner' | 'large' | 'east-north';
 
@@ -52,12 +57,21 @@ export function PlotExplorerSection({
   const [query, setQuery] = useState('');
   const [sortBy, setSortBy] = useState<'number' | 'area-asc' | 'area-desc' | 'price-asc'>('number');
   const [areaUnit, setAreaUnit] = useState<AreaUnit>('sqft');
+  const [colorFilter, setColorFilter] = useState<string | null>(null);
   const [activeCalcId, setActiveCalcId] = useState<string>('');
   const [downPct, setDownPct] = useState(25);
   const [tenureYears, setTenureYears] = useState(10);
   const [interestRate, setInterestRate] = useState(8.8);
 
   const activeSurvey = settings.surveyNumber?.trim() || PROJECT_META.surveyNumber;
+
+  const colorOptions = useMemo(() => {
+    return getUsedPlotColors(plots).map((hex) => ({
+      hex,
+      label: getPlotColorMeaning(hex, lang, settings.colorLegend),
+      count: plots.filter((p) => normalizeColorHex(p.color) === hex).length,
+    }));
+  }, [plots, lang, settings.colorLegend]);
 
   const filteredPlots = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -71,11 +85,18 @@ export function PlotExplorerSection({
       ) {
         return false;
       }
+      if (colorFilter !== null && normalizeColorHex(p.color) !== colorFilter) {
+        return false;
+      }
       if (!q) return true;
+      const colorText = p.color
+        ? getPlotColorMeaning(p.color, lang, settings.colorLegend).toLowerCase()
+        : '';
       return (
         p.plotNumber.toLowerCase().includes(q) ||
         p.facing.toLowerCase().includes(q) ||
-        p.dimensionsLabel.toLowerCase().includes(q)
+        p.dimensionsLabel.toLowerCase().includes(q) ||
+        (colorText && colorText.includes(q))
       );
     });
 
@@ -87,7 +108,7 @@ export function PlotExplorerSection({
       sorted.sort((a, b) => parseInt(a.plotNumber, 10) - parseInt(b.plotNumber, 10));
     }
     return sorted;
-  }, [plots, query, statusFilter, sortBy, showPrices]);
+  }, [plots, query, statusFilter, colorFilter, sortBy, showPrices, lang, settings.colorLegend]);
 
   // Default estimator plot: selected map plot -> user picked calc plot -> first available -> first plot
   const estimatorPlot: MergedPlot | null = useMemo(() => {
@@ -246,6 +267,46 @@ export function PlotExplorerSection({
               </span>
             </div>
 
+            {colorOptions.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-xs text-slate-400 mr-1">{t.explorer.filterByColor}</span>
+                <button
+                  type="button"
+                  onClick={() => setColorFilter(null)}
+                  className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap border ${
+                    colorFilter === null
+                      ? 'bg-slate-200 text-slate-950 border-slate-200'
+                      : 'bg-[#080f1e] text-slate-300 border-slate-800 hover:border-slate-600'
+                  }`}
+                >
+                  {t.explorer.allColors}
+                </button>
+                {colorOptions.map((opt) => {
+                  const active = colorFilter === opt.hex;
+                  return (
+                    <button
+                      key={opt.hex}
+                      type="button"
+                      onClick={() => setColorFilter((prev) => (prev === opt.hex ? null : opt.hex))}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap border ${
+                        active
+                          ? 'bg-slate-800 text-white border-slate-400'
+                          : 'bg-[#080f1e] text-slate-300 border-slate-800 hover:border-slate-600'
+                      }`}
+                    >
+                      <span
+                        className="w-2.5 h-2.5 rounded-sm shrink-0"
+                        style={{ backgroundColor: opt.hex }}
+                        aria-hidden="true"
+                      />
+                      <span>{opt.label}</span>
+                      <span className="font-mono-num text-slate-400">({opt.count})</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
             {/* Plot Selection Cards */}
             {visibleCards.length === 0 ? (
               <div className="rounded-xl border border-slate-800 bg-[#080f1e] p-10 text-center space-y-2">
@@ -254,6 +315,7 @@ export function PlotExplorerSection({
                   type="button"
                   onClick={() => {
                     setQuery('');
+                    setColorFilter(null);
                     onStatusFilterChange('all');
                   }}
                   className="text-xs font-semibold text-emerald-400 hover:text-emerald-300 cursor-pointer"
@@ -308,6 +370,18 @@ export function PlotExplorerSection({
                         <p className="text-[11px] font-mono-num text-slate-500">
                           {plot.dimensionsLabel} · {plot.frontRoadM}m {plot.isCorner ? `· ${t.plotModal.cornerBadge}` : ''}
                         </p>
+                        {plot.color && (
+                          <p className="text-[11px] text-slate-300 flex items-center gap-1.5 truncate">
+                            <span
+                              className="w-2 h-2 rounded-sm shrink-0"
+                              style={{ backgroundColor: plot.color }}
+                              aria-hidden="true"
+                            />
+                            <span className="truncate">
+                              {getPlotColorMeaning(plot.color, lang, settings.colorLegend)}
+                            </span>
+                          </p>
+                        )}
                       </div>
 
                       <div className="pt-2.5 border-t border-slate-800/80 flex items-center justify-between gap-2">
