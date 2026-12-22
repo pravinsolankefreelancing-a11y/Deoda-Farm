@@ -126,7 +126,7 @@
     },
     "AdminEmailRecord": {
       "title": "AdminEmailRecord",
-      "description": "Company admin allowlist entry managed exclusively by the app developer.",
+      "description": "Google-based company admin allowlist entry managed exclusively by the app developer.",
       "type": "object",
       "properties": {
         "email": {
@@ -143,7 +143,7 @@
         },
         "addedBy": {
           "type": "string",
-          "description": "UID or email of the developer who added this admin.",
+          "description": "Developer email who added this admin.",
           "maxLength": 160
         },
         "createdAt": {
@@ -153,6 +153,42 @@
         }
       },
       "required": ["email", "addedBy", "createdAt"]
+    },
+    "SubAdminRecord": {
+      "title": "SubAdminRecord",
+      "description": "Username/password sub-admin allowlist entry keyed by Firebase Auth UID (never stores plaintext password).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Authentication UID for this sub-admin account.",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "username": {
+          "type": "string",
+          "description": "Lowercased login username.",
+          "minLength": 3,
+          "maxLength": 32,
+          "pattern": "^[a-z0-9._\\-]+$"
+        },
+        "label": {
+          "type": "string",
+          "description": "Optional display name or role.",
+          "maxLength": 100
+        },
+        "addedBy": {
+          "type": "string",
+          "description": "Developer email who created this sub-admin.",
+          "maxLength": 160
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when sub-admin was created."
+        }
+      },
+      "required": ["uid", "username", "addedBy", "createdAt"]
     }
   },
   "firestore": {
@@ -170,7 +206,11 @@
     },
     "/admin_emails/{emailId}": {
       "schema": { "$ref": "#/entities/AdminEmailRecord" },
-      "description": "Developer-managed allowlist of company admin Google emails (document ID is lowercased email)."
+      "description": "Developer-managed allowlist of Google company admin emails."
+    },
+    "/sub_admin_uids/{uid}": {
+      "schema": { "$ref": "#/entities/SubAdminRecord" },
+      "description": "Developer-managed username/password sub-admin records keyed by Firebase Auth UID."
     }
   }
 }

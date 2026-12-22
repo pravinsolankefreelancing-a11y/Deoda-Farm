@@ -47,8 +47,13 @@ service cloud.firestore {
         && exists(/databases/$(database)/documents/admin_emails/$(request.auth.token.email.lower()));
     }
 
+    function isSubAdmin() {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/sub_admin_uids/$(request.auth.uid));
+    }
+
     function isAdmin() {
-      return isDeveloper() || isInitialCompanyAdmin() || isDynamicCompanyAdmin();
+      return isDeveloper() || isInitialCompanyAdmin() || isDynamicCompanyAdmin() || isSubAdmin();
     }
 
     // ---- Validation Blueprints ----
@@ -98,12 +103,23 @@ service cloud.firestore {
         && data.createdAt == request.time;
     }
 
+    function isValidSubAdminRecord(data) {
+      return data.keys().hasAll(['uid', 'username', 'addedBy', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'username', 'label', 'addedBy', 'createdAt'])
+        && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128
+        && data.username is string && data.username.size() >= 3 && data.username.size() <= 32
+        && data.username.matches('^[a-z0-9._\\-]+$')
+        && (!('label' in data) || (data.label is string && data.label.size() <= 100))
+        && data.addedBy is string && data.addedBy == request.auth.token.email.lower()
+        && data.createdAt == request.time;
+    }
+
     // ---- Startup connectivity probe ----
     match /test/connection {
       allow get: if true;
     }
 
-    // ---- Developer-Managed Company Admin Allowlist ----
+    // ---- Developer-Managed Google Company Admin Allowlist ----
     match /admin_emails/{emailId} {
       allow get: if isValidEmailDocId(emailId)
         && (isDeveloper() || (hasVerifiedEmail() && emailId == request.auth.token.email.lower()));
@@ -113,6 +129,17 @@ service cloud.firestore {
         && incoming().email == emailId;
       allow update: if false;
       allow delete: if isDeveloper() && isValidEmailDocId(emailId);
+    }
+
+    // ---- Developer-Managed Username/Password Sub-Admin Allowlist ----
+    match /sub_admin_uids/{uid} {
+      allow get: if isValidId(uid) && (isDeveloper() || (isSignedIn() && request.auth.uid == uid));
+      allow list: if isDeveloper();
+      allow create: if isDeveloper() && isValidId(uid)
+        && isValidSubAdminRecord(incoming())
+        && incoming().uid == uid;
+      allow update: if false;
+      allow delete: if isDeveloper() && isValidId(uid);
     }
 
     // ---- Public Plot Inventory (Admin-Only Writes) ----

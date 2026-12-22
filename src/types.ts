@@ -90,12 +90,17 @@ export interface BuyerInquiry {
   createdAtMillis?: number;
 }
 
-export interface CompanyAdminRecord {
-  email: string;
-  label?: string;
-  addedBy: string;
-  createdAtMillis?: number;
-  builtIn?: boolean;
+export type UserRole = 'owner' | 'admin';
+
+export interface AppUserRecord {
+  id: string;
+  username: string;
+  displayName: string;
+  role: UserRole;
+  active: boolean;
+  source: 'db' | 'env';
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface GalleryItem {

@@ -9,14 +9,18 @@ import { AdminPortalModal } from './components/AdminPortalModal';
 import { CameraHandle } from './components/Masterplan3D';
 import { InfoDrawerTab, MergedPlot } from './types';
 
-function readRoute(): 'home' | 'layout' {
-  const hash = window.location.hash || '#/';
-  return hash.startsWith('#/layout') ? 'layout' : 'home';
+type AppRoute = 'home' | 'layout' | 'login';
+
+function readRoute(): AppRoute {
+  const hash = (window.location.hash || '#/').toLowerCase();
+  if (hash.startsWith('#/layout')) return 'layout';
+  if (hash.startsWith('#/login') || hash.startsWith('#/admin')) return 'login';
+  return 'home';
 }
 
 function AppShell() {
   const { plots } = useApp();
-  const [route, setRoute] = useState<'home' | 'layout'>(readRoute);
+  const [route, setRoute] = useState<AppRoute>(readRoute);
   const [selectedPlotId, setSelectedPlotId] = useState<string | null>(null);
   const [drawerTab, setDrawerTab] = useState<InfoDrawerTab | null>(null);
   const [adminOpen, setAdminOpen] = useState(false);
@@ -32,6 +36,13 @@ function AppShell() {
   const goLayout = () => {
     window.location.hash = '#/layout';
     setRoute('layout');
+  };
+
+  const goLogin = () => {
+    setAdminOpen(false);
+    window.location.hash = '#/login';
+    setRoute('login');
+    window.scrollTo({ top: 0, behavior: 'auto' });
   };
 
   const goHome = () => {
@@ -58,6 +69,10 @@ function AppShell() {
       document.getElementById('interactive-map')?.scrollIntoView({ behavior: 'smooth' });
     }
   };
+
+  if (route === 'login') {
+    return <AdminPortalModal fullPage onGoHome={goHome} />;
+  }
 
   return (
     <>
@@ -97,7 +112,12 @@ function AppShell() {
         />
       )}
 
-      {adminOpen && <AdminPortalModal onClose={() => setAdminOpen(false)} />}
+      {adminOpen && (
+        <AdminPortalModal
+          onClose={() => setAdminOpen(false)}
+          onOpenFullPage={goLogin}
+        />
+      )}
     </>
   );
 }

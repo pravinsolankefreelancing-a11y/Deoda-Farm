@@ -1,38 +1,68 @@
 import { useEffect, useMemo, useState, FormEvent } from 'react';
-import { X, Shield, LogOut, Trash2, Search, Check, UserPlus } from 'lucide-react';
+import {
+  X,
+  Shield,
+  LogOut,
+  Trash2,
+  Search,
+  Check,
+  UserPlus,
+  KeyRound,
+  ArrowLeft,
+  Power,
+  Users,
+} from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { getT } from '../data/translations';
-import { ADMIN_EMAIL, DEVELOPER_EMAIL } from '../lib/firebase';
-import { PlotStatus } from '../types';
+import { PlotStatus, UserRole } from '../types';
 import { formatNumber } from '../utils/formatters';
 
 interface AdminPortalModalProps {
-  onClose: () => void;
+  onClose?: () => void;
+  fullPage?: boolean;
+  onGoHome?: () => void;
+  onOpenFullPage?: () => void;
 }
 
-const EMAIL_RE = /^[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}$/;
+const USERNAME_RE = /^[a-z0-9._%+\-@]{3,120}$/;
 
-export function AdminPortalModal({ onClose }: AdminPortalModalProps) {
+export function AdminPortalModal({
+  onClose,
+  fullPage = false,
+  onGoHome,
+  onOpenFullPage,
+}: AdminPortalModalProps) {
   const {
     lang,
+    toggleLang,
     plots,
     settings,
     user,
-    isDeveloper,
+    authReady,
+    needsSetup,
+    isOwner,
     isAdmin,
-    signInAdmin,
-    signOutAdmin,
+    login,
+    setupOwner,
+    logout,
+    changeMyPassword,
     updatePlot,
     saveSettings,
     inquiries,
     removeInquiry,
-    companyAdmins,
-    addCompanyAdmin,
-    removeCompanyAdmin,
+    users,
+    createUser,
+    updateUser,
+    deleteUser,
   } = useApp();
   const t = getT(lang);
 
-  const [tab, setTab] = useState<'inventory' | 'inquiries' | 'settings' | 'admins'>('inventory');
+  const [tab, setTab] = useState<'inventory' | 'inquiries' | 'settings' | 'users' | 'password'>('inventory');
+
+  // Login / First-run setup form
+  const [loginUsername, setLoginUsername] = useState('');
+  const [loginPassword, setLoginPassword] = useState('');
+  const [setupDisplayName, setSetupDisplayName] = useState('');
   const [signingIn, setSigningIn] = useState(false);
   const [authError, setAuthError] = useState('');
 
@@ -49,13 +79,26 @@ export function AdminPortalModal({ onClose }: AdminPortalModalProps) {
   const [phNum, setPhNum] = useState(settings.phoneNumber);
   const [defRate, setDefRate] = useState(String(settings.defaultRatePerSqFt));
   const [settingsSaved, setSettingsSaved] = useState(false);
+  const [settingsErr, setSettingsErr] = useState('');
 
-  // Company Admins tab state (Developer-only)
-  const [newAdminEmail, setNewAdminEmail] = useState('');
-  const [newAdminLabel, setNewAdminLabel] = useState('');
-  const [addingAdmin, setAddingAdmin] = useState(false);
-  const [adminMsg, setAdminMsg] = useState('');
-  const [adminErr, setAdminErr] = useState('');
+  // User Management table state (Owner only)
+  const [newUsername, setNewUsername] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [newDisplayName, setNewDisplayName] = useState('');
+  const [newRole, setNewRole] = useState<UserRole>('admin');
+  const [creatingUser, setCreatingUser] = useState(false);
+  const [userMsg, setUserMsg] = useState('');
+  const [userErr, setUserErr] = useState('');
+  const [resetUserId, setResetUserId] = useState<string | null>(null);
+  const [resetPasswordVal, setResetPasswordVal] = useState('');
+  const [busyUserId, setBusyUserId] = useState<string | null>(null);
+
+  // Change my password state
+  const [currentPwd, setCurrentPwd] = useState('');
+  const [nextPwd, setNextPwd] = useState('');
+  const [pwdSaving, setPwdSaving] = useState(false);
+  const [pwdMsg, setPwdMsg] = useState('');
+  const [pwdErr, setPwdErr] = useState('');
 
   useEffect(() => {
     setProjName(settings.projectName);
@@ -73,14 +116,30 @@ export function AdminPortalModal({ onClose }: AdminPortalModalProps) {
     });
   }, [plots, search, filter]);
 
-  const handleSignIn = async () => {
+  const handleAuthSubmit = async (e: FormEvent) => {
+    e.preventDefault();
     if (signingIn) return;
-    setSigningIn(true);
     setAuthError('');
+    const uname = loginUsername.trim().toLowerCase();
+    if (!USERNAME_RE.test(uname)) {
+      setAuthError(needsSetup ? t.admin.invalidUsername : t.admin.loginErr);
+      return;
+    }
+    if (loginPassword.length < 6) {
+      setAuthError(needsSetup ? t.admin.invalidPassword : t.admin.loginErr);
+      return;
+    }
+    setSigningIn(true);
     try {
-      await signInAdmin();
+      if (needsSetup) {
+        await setupOwner(uname, loginPassword, setupDisplayName.trim() || undefined);
+        setSetupDisplayName('');
+      } else {
+        await login(uname, loginPassword);
+      }
+      setLoginPassword('');
     } catch (err) {
-      setAuthError(err instanceof Error ? err.message : 'Sign-in failed.');
+      setAuthError(err instanceof Error ? err.message : t.admin.loginErr);
     } finally {
       setSigningIn(false);
     }
@@ -113,71 +172,182 @@ export function AdminPortalModal({ onClose }: AdminPortalModalProps) {
 
   const handleSaveSettings = async (e: FormEvent) => {
     e.preventDefault();
-    await saveSettings({
-      projectName: projName,
-      whatsappNumber: waNum,
-      phoneNumber: phNum,
-      defaultRatePerSqFt: Number(defRate) || settings.defaultRatePerSqFt,
-    });
-    setSettingsSaved(true);
-    setTimeout(() => setSettingsSaved(false), 2000);
+    setSettingsErr('');
+    try {
+      await saveSettings({
+        projectName: projName,
+        whatsappNumber: waNum,
+        phoneNumber: phNum,
+        defaultRatePerSqFt: Number(defRate) || settings.defaultRatePerSqFt,
+      });
+      setSettingsSaved(true);
+      setTimeout(() => setSettingsSaved(false), 2000);
+    } catch (err) {
+      setSettingsErr(err instanceof Error ? err.message : 'Failed to save settings.');
+    }
   };
 
-  const handleAddCompanyAdmin = async (e: FormEvent) => {
+  const handleCreateUser = async (e: FormEvent) => {
     e.preventDefault();
-    setAdminErr('');
-    setAdminMsg('');
-    const normalized = newAdminEmail.trim().toLowerCase();
-    if (!EMAIL_RE.test(normalized)) {
-      setAdminErr(t.admin.invalidEmail);
+    setUserErr('');
+    setUserMsg('');
+    const uname = newUsername.trim().toLowerCase();
+    if (!USERNAME_RE.test(uname)) {
+      setUserErr(t.admin.invalidUsername);
       return;
     }
-    setAddingAdmin(true);
+    if (newPassword.length < 6) {
+      setUserErr(t.admin.invalidPassword);
+      return;
+    }
+    setCreatingUser(true);
     try {
-      await addCompanyAdmin(normalized, newAdminLabel);
-      setNewAdminEmail('');
-      setNewAdminLabel('');
-      setAdminMsg(t.admin.adminAdded);
-      setTimeout(() => setAdminMsg(''), 2500);
+      await createUser({
+        username: uname,
+        password: newPassword,
+        displayName: newDisplayName.trim() || undefined,
+        role: newRole,
+      });
+      setNewUsername('');
+      setNewPassword('');
+      setNewDisplayName('');
+      setNewRole('admin');
+      setUserMsg(t.admin.userCreated);
+      setTimeout(() => setUserMsg(''), 3000);
     } catch (err) {
-      setAdminErr(err instanceof Error ? err.message : 'Failed to add company admin.');
+      setUserErr(err instanceof Error ? err.message : 'Failed to create user.');
     } finally {
-      setAddingAdmin(false);
+      setCreatingUser(false);
     }
   };
 
-  return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80"
-      onClick={onClose}
-      role="dialog"
-      aria-modal="true"
-    >
-      <div
-        className="w-full max-w-5xl max-h-[90vh] flex flex-col bg-[#080f1e] border border-slate-700/80 rounded-2xl overflow-hidden shadow-2xl"
-        onClick={(e) => e.stopPropagation()}
-      >
-        {/* Header */}
-        <div className="flex items-center justify-between gap-4 px-6 py-4 bg-[#080f1e] border-b border-slate-800">
-          <div className="flex items-center gap-3 min-w-0">
-            <Shield className="w-5 h-5 text-emerald-400 shrink-0" />
-            <div className="min-w-0">
-              <h2 className="text-lg font-bold text-white font-display truncate">{t.admin.title}</h2>
-              <p className="text-xs text-slate-400 truncate">{t.admin.subtitle}</p>
-            </div>
-          </div>
+  const handleToggleActive = async (targetId: string, currentlyActive: boolean) => {
+    setUserErr('');
+    setBusyUserId(targetId);
+    try {
+      await updateUser(targetId, { active: !currentlyActive });
+    } catch (err) {
+      setUserErr(err instanceof Error ? err.message : 'Failed to update user status.');
+    } finally {
+      setBusyUserId(null);
+    }
+  };
 
-          <div className="flex items-center gap-2 shrink-0">
-            {user && (
-              <button
-                type="button"
-                onClick={signOutAdmin}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-700 text-xs text-slate-300 hover:text-white hover:border-slate-500 cursor-pointer"
-              >
-                <LogOut className="w-3.5 h-3.5" />
-                <span>{t.admin.signOut}</span>
-              </button>
-            )}
+  const handleResetPassword = async (targetId: string) => {
+    setUserErr('');
+    if (resetPasswordVal.length < 6) {
+      setUserErr(t.admin.invalidPassword);
+      return;
+    }
+    setBusyUserId(targetId);
+    try {
+      await updateUser(targetId, { password: resetPasswordVal });
+      setResetUserId(null);
+      setResetPasswordVal('');
+      setUserMsg(t.admin.pwdUpdated);
+      setTimeout(() => setUserMsg(''), 2500);
+    } catch (err) {
+      setUserErr(err instanceof Error ? err.message : 'Failed to reset password.');
+    } finally {
+      setBusyUserId(null);
+    }
+  };
+
+  const handleDeleteUser = async (targetId: string) => {
+    setUserErr('');
+    setBusyUserId(targetId);
+    try {
+      await deleteUser(targetId);
+    } catch (err) {
+      setUserErr(err instanceof Error ? err.message : 'Failed to delete user.');
+    } finally {
+      setBusyUserId(null);
+    }
+  };
+
+  const handleChangeMyPassword = async (e: FormEvent) => {
+    e.preventDefault();
+    setPwdErr('');
+    setPwdMsg('');
+    if (nextPwd.length < 6) {
+      setPwdErr(t.admin.invalidPassword);
+      return;
+    }
+    setPwdSaving(true);
+    try {
+      await changeMyPassword(currentPwd, nextPwd);
+      setCurrentPwd('');
+      setNextPwd('');
+      setPwdMsg(t.admin.pwdUpdated);
+      setTimeout(() => setPwdMsg(''), 3000);
+    } catch (err) {
+      setPwdErr(err instanceof Error ? err.message : 'Failed to update password.');
+    } finally {
+      setPwdSaving(false);
+    }
+  };
+
+  const shellContent = (
+    <div
+      className={
+        fullPage
+          ? 'w-full min-h-screen flex flex-col bg-[#04070f] text-slate-100'
+          : 'w-full max-w-5xl max-h-[90vh] flex flex-col bg-[#080f1e] border border-slate-700/80 rounded-2xl overflow-hidden shadow-2xl'
+      }
+      onClick={fullPage ? undefined : (e) => e.stopPropagation()}
+    >
+      {/* Header */}
+      <div className="flex items-center justify-between gap-4 px-6 py-4 bg-[#080f1e] border-b border-slate-800">
+        <div className="flex items-center gap-3 min-w-0">
+          {fullPage && onGoHome && (
+            <button
+              type="button"
+              onClick={onGoHome}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-700 text-xs text-slate-300 hover:text-white hover:border-slate-500 cursor-pointer shrink-0"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">{t.admin.backHome}</span>
+            </button>
+          )}
+          <Shield className="w-5 h-5 text-emerald-400 shrink-0" />
+          <div className="min-w-0">
+            <h2 className="text-lg font-bold text-white font-display truncate">
+              {settings.projectName} · {t.admin.title}
+            </h2>
+            <p className="text-xs text-slate-400 truncate">{t.admin.subtitle}</p>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
+          {fullPage && (
+            <button
+              type="button"
+              onClick={toggleLang}
+              className="px-2.5 py-1.5 rounded-lg border border-slate-700 text-xs font-semibold text-slate-300 hover:text-white hover:border-slate-500 cursor-pointer"
+            >
+              {lang === 'en' ? 'मराठी' : 'EN'}
+            </button>
+          )}
+          {!fullPage && onOpenFullPage && (
+            <button
+              type="button"
+              onClick={onOpenFullPage}
+              className="hidden sm:inline-flex items-center px-3 py-1.5 rounded-lg border border-slate-700 text-xs text-slate-300 hover:text-white hover:border-slate-500 cursor-pointer"
+            >
+              {t.admin.openFullLogin}
+            </button>
+          )}
+          {user && (
+            <button
+              type="button"
+              onClick={logout}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-700 text-xs text-slate-300 hover:text-white hover:border-slate-500 cursor-pointer"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              <span>{t.admin.signOut}</span>
+            </button>
+          )}
+          {!fullPage && onClose && (
             <button
               type="button"
               onClick={onClose}
@@ -186,379 +356,625 @@ export function AdminPortalModal({ onClose }: AdminPortalModalProps) {
             >
               <X className="w-4 h-4" />
             </button>
+          )}
+        </div>
+      </div>
+
+      {/* Auth Gate — Simple Username & Password (or First-Run Owner Setup) */}
+      {!isAdmin ? (
+        <div className="flex-1 flex flex-col items-center justify-center p-8 sm:p-12">
+          <div className="w-full max-w-sm rounded-2xl bg-[#080f1e] border border-slate-800 p-7 space-y-5 shadow-xl">
+            <div className="flex flex-col items-center text-center space-y-2">
+              <div className="w-12 h-12 rounded-xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center">
+                <KeyRound className="w-6 h-6 text-emerald-400" />
+              </div>
+              <h3 className="text-xl font-bold text-white font-display">
+                {needsSetup ? t.admin.setupTitle : t.admin.signInTitle}
+              </h3>
+              <p className="text-xs text-slate-400 leading-relaxed">
+                {needsSetup ? t.admin.setupDesc : t.admin.signInDesc}
+              </p>
+            </div>
+
+            {!authReady ? (
+              <div className="text-center text-xs text-slate-400 py-4">Loading...</div>
+            ) : (
+              <form onSubmit={handleAuthSubmit} className="space-y-3.5">
+                <div>
+                  <label className="block text-xs text-slate-400 mb-1">{t.admin.usernameLabel}</label>
+                  <input
+                    type="text"
+                    required
+                    autoComplete="username"
+                    value={loginUsername}
+                    onChange={(e) => setLoginUsername(e.target.value)}
+                    placeholder={t.admin.usernamePlaceholder}
+                    className="w-full px-3.5 py-2.5 rounded-lg bg-[#04070f] border border-slate-700 text-sm text-white font-mono-num placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+
+                {needsSetup && (
+                  <div>
+                    <label className="block text-xs text-slate-400 mb-1">{t.admin.displayNameLabel}</label>
+                    <input
+                      type="text"
+                      value={setupDisplayName}
+                      onChange={(e) => setSetupDisplayName(e.target.value)}
+                      placeholder={t.admin.displayNamePlaceholder}
+                      maxLength={80}
+                      className="w-full px-3.5 py-2.5 rounded-lg bg-[#04070f] border border-slate-700 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+                    />
+                  </div>
+                )}
+
+                <div>
+                  <label className="block text-xs text-slate-400 mb-1">{t.admin.passwordLabel}</label>
+                  <input
+                    type="password"
+                    required
+                    autoComplete={needsSetup ? 'new-password' : 'current-password'}
+                    value={loginPassword}
+                    onChange={(e) => setLoginPassword(e.target.value)}
+                    placeholder={t.admin.passwordPlaceholder}
+                    className="w-full px-3.5 py-2.5 rounded-lg bg-[#04070f] border border-slate-700 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+
+                {authError && (
+                  <p className="text-xs text-rose-400 bg-rose-500/10 border border-rose-500/30 rounded-lg px-3 py-2">
+                    {authError}
+                  </p>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={signingIn}
+                  className="w-full py-2.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-sm transition-colors cursor-pointer disabled:opacity-60"
+                >
+                  {signingIn
+                    ? needsSetup
+                      ? t.admin.settingUp
+                      : t.admin.signingIn
+                    : needsSetup
+                      ? t.admin.setupBtn
+                      : t.admin.signInBtn}
+                </button>
+              </form>
+            )}
           </div>
         </div>
-
-        {/* Auth Gate — Only for Developer & Company Admins; buyers never need to log in */}
-        {!isAdmin ? (
-          <div className="flex-1 flex flex-col items-center justify-center p-10 text-center space-y-4">
-            <div className="w-12 h-12 rounded-xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center">
-              <Shield className="w-6 h-6 text-emerald-400" />
+      ) : (
+        <>
+          {/* Admin Tab Bar */}
+          <div className="flex flex-wrap items-center justify-between gap-3 px-6 py-3 bg-[#050a14] border-b border-slate-800">
+            <div className="flex flex-wrap items-center gap-1 p-1 rounded-lg bg-[#0b1326] border border-slate-800">
+              <button
+                type="button"
+                onClick={() => setTab('inventory')}
+                className={`px-3.5 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                  tab === 'inventory' ? 'bg-emerald-500 text-slate-950' : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                {t.admin.tabInventory}
+              </button>
+              <button
+                type="button"
+                onClick={() => setTab('inquiries')}
+                className={`px-3.5 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                  tab === 'inquiries' ? 'bg-emerald-500 text-slate-950' : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                {t.admin.tabInquiries} ({inquiries.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setTab('settings')}
+                className={`px-3.5 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                  tab === 'settings' ? 'bg-emerald-500 text-slate-950' : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                {t.admin.tabSettings}
+              </button>
+              {isOwner && (
+                <button
+                  type="button"
+                  onClick={() => setTab('users')}
+                  className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                    tab === 'users' ? 'bg-emerald-500 text-slate-950' : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  <Users className="w-3.5 h-3.5" />
+                  <span>
+                    {t.admin.tabAdmins} ({users.length})
+                  </span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setTab('password')}
+                className={`px-3.5 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                  tab === 'password' ? 'bg-emerald-500 text-slate-950' : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                {t.admin.tabPassword}
+              </button>
             </div>
-            <h3 className="text-xl font-bold text-white font-display">{t.admin.signInTitle}</h3>
-            <p className="text-sm text-slate-400 max-w-md">{t.admin.signInDesc}</p>
-            <div className="text-xs font-mono-num text-slate-500 space-y-0.5">
-              <div>{t.admin.developerBadge}: {DEVELOPER_EMAIL}</div>
-              <div>Company Admin: {ADMIN_EMAIL}</div>
+            <div className="hidden sm:flex items-center gap-2 text-xs font-mono-num text-slate-400">
+              <span className="text-emerald-400">
+                {user?.role === 'owner' ? t.admin.roleOwner : t.admin.roleAdmin} ·
+              </span>
+              <span>{user?.username}</span>
             </div>
+          </div>
 
-            {user && !isAdmin && (
-              <div className="px-4 py-2.5 rounded-lg bg-rose-500/10 border border-rose-500/30 text-xs text-rose-300 max-w-md">
-                {t.admin.unauthorized} ({user.email})
+          <div className="flex-1 overflow-y-auto p-6">
+            {/* INVENTORY TAB */}
+            {tab === 'inventory' && (
+              <div className="space-y-4">
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={search}
+                      onChange={(e) => setSearch(e.target.value)}
+                      placeholder={t.mapSection.locatePlaceholder}
+                      className="pl-8 pr-3 py-2 rounded-lg bg-[#04070f] border border-slate-700 text-xs text-white focus:outline-none focus:border-emerald-500 w-44"
+                    />
+                  </div>
+                  <select
+                    value={filter}
+                    onChange={(e) => setFilter(e.target.value as 'all' | PlotStatus)}
+                    className="px-3 py-2 rounded-lg bg-[#04070f] border border-slate-700 text-xs text-white focus:outline-none focus:border-emerald-500"
+                  >
+                    <option value="all">{t.schedule.filterAll}</option>
+                    <option value="available">{t.status.available}</option>
+                    <option value="booked">{t.status.booked}</option>
+                    <option value="sold">{t.status.sold}</option>
+                  </select>
+                </div>
+
+                <div className="rounded-xl border border-slate-800 overflow-x-auto">
+                  <table className="w-full text-xs text-left whitespace-nowrap">
+                    <thead className="bg-[#0b1326] text-slate-400 border-b border-slate-800">
+                      <tr>
+                        <th className="px-4 py-3 font-semibold">{t.schedule.colPlot}</th>
+                        <th className="px-4 py-3 font-semibold text-right">{t.schedule.colSqft}</th>
+                        <th className="px-4 py-3 font-semibold">{t.admin.ratePlaceholder}</th>
+                        <th className="px-4 py-3 font-semibold">{t.schedule.colStatus}</th>
+                        <th className="px-4 py-3 font-semibold text-right">Sync</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-800/70">
+                      {filteredPlots.map((p) => {
+                        const draftVal = rateDrafts[p.id] ?? String(p.ratePerSqFt);
+                        const isSaving = savingPlotId === p.id;
+                        const isSaved = savedPlotId === p.id;
+                        return (
+                          <tr key={p.id} className="hover:bg-slate-800/30">
+                            <td className="px-4 py-2.5 font-mono-num font-bold text-white">{p.plotNumber}</td>
+                            <td className="px-4 py-2.5 text-right font-mono-num text-slate-300">
+                              {formatNumber(p.areaSqft, 0)}
+                            </td>
+                            <td className="px-4 py-2.5">
+                              <div className="flex items-center gap-1.5">
+                                <input
+                                  type="number"
+                                  min={0}
+                                  value={draftVal}
+                                  onChange={(e) =>
+                                    setRateDrafts((prev) => ({ ...prev, [p.id]: e.target.value }))
+                                  }
+                                  className="w-24 px-2 py-1 rounded bg-[#04070f] border border-slate-700 text-xs text-white font-mono-num focus:outline-none focus:border-emerald-500"
+                                />
+                                <button
+                                  type="button"
+                                  disabled={isSaving}
+                                  onClick={() => handleRateSave(p.id, p.status, p.ratePerSqFt, p.notes)}
+                                  className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-medium cursor-pointer"
+                                >
+                                  {t.admin.saveRate}
+                                </button>
+                              </div>
+                            </td>
+                            <td className="px-4 py-2.5">
+                              <div className="flex items-center gap-1">
+                                {(['available', 'booked', 'sold'] as const).map((st) => {
+                                  const active = p.status === st;
+                                  const cls = active
+                                    ? st === 'available'
+                                      ? 'bg-emerald-500 text-slate-950'
+                                      : st === 'booked'
+                                        ? 'bg-amber-500 text-slate-950'
+                                        : 'bg-rose-500 text-white'
+                                    : 'bg-slate-900 text-slate-400 hover:text-white border border-slate-800';
+                                  return (
+                                    <button
+                                      key={st}
+                                      type="button"
+                                      disabled={isSaving}
+                                      onClick={() => handleStatusChange(p.id, st, p.ratePerSqFt, p.notes)}
+                                      className={`px-2.5 py-1 rounded text-[11px] font-semibold transition-colors cursor-pointer ${cls}`}
+                                    >
+                                      {t.status[st]}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </td>
+                            <td className="px-4 py-2.5 text-right text-emerald-400">
+                              {isSaved ? (
+                                <span className="inline-flex items-center gap-1 text-[11px]">
+                                  <Check className="w-3.5 h-3.5" /> {t.admin.saved}
+                                </span>
+                              ) : isSaving ? (
+                                <span className="text-[11px] text-slate-400">...</span>
+                              ) : null}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
               </div>
             )}
-            {authError && <p className="text-xs text-rose-400 max-w-md">{authError}</p>}
 
-            <button
-              type="button"
-              disabled={signingIn}
-              onClick={handleSignIn}
-              className="px-6 py-3 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-sm transition-colors cursor-pointer disabled:opacity-60"
-            >
-              {signingIn ? t.admin.signingIn : t.admin.signInBtn}
-            </button>
-          </div>
-        ) : (
-          <>
-            {/* Admin Tab Bar */}
-            <div className="flex flex-wrap items-center justify-between gap-3 px-6 py-3 bg-[#050a14] border-b border-slate-800">
-              <div className="flex flex-wrap items-center gap-1 p-1 rounded-lg bg-[#0b1326] border border-slate-800">
-                <button
-                  type="button"
-                  onClick={() => setTab('inventory')}
-                  className={`px-3.5 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                    tab === 'inventory' ? 'bg-emerald-500 text-slate-950' : 'text-slate-300 hover:text-white'
-                  }`}
-                >
-                  {t.admin.tabInventory}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setTab('inquiries')}
-                  className={`px-3.5 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                    tab === 'inquiries' ? 'bg-emerald-500 text-slate-950' : 'text-slate-300 hover:text-white'
-                  }`}
-                >
-                  {t.admin.tabInquiries} ({inquiries.length})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setTab('settings')}
-                  className={`px-3.5 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                    tab === 'settings' ? 'bg-emerald-500 text-slate-950' : 'text-slate-300 hover:text-white'
-                  }`}
-                >
-                  {t.admin.tabSettings}
-                </button>
-                {isDeveloper && (
-                  <button
-                    type="button"
-                    onClick={() => setTab('admins')}
-                    className={`px-3.5 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                      tab === 'admins' ? 'bg-emerald-500 text-slate-950' : 'text-slate-300 hover:text-white'
-                    }`}
-                  >
-                    {t.admin.tabAdmins} ({companyAdmins.length})
-                  </button>
+            {/* INQUIRIES TAB */}
+            {tab === 'inquiries' && (
+              <div className="space-y-3">
+                {inquiries.length === 0 ? (
+                  <p className="text-sm text-slate-400 py-10 text-center">{t.admin.noInquiries}</p>
+                ) : (
+                  inquiries.map((inq) => (
+                    <div
+                      key={inq.id}
+                      className="flex flex-wrap items-start justify-between gap-4 p-4 rounded-xl bg-[#0b1326] border border-slate-800"
+                    >
+                      <div className="space-y-1 text-sm">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-bold text-white">{inq.name}</span>
+                          <span className="text-slate-500">·</span>
+                          <span className="font-mono-num text-emerald-400">
+                            {t.plotModal.plotLabel} {inq.plotNumber}
+                          </span>
+                          {inq.preferredDate && (
+                            <>
+                              <span className="text-slate-500">·</span>
+                              <span className="text-xs text-slate-400 font-mono-num">
+                                {inq.preferredDate}
+                              </span>
+                            </>
+                          )}
+                        </div>
+                        <div className="text-xs text-slate-300 font-mono-num">
+                          {inq.phone}
+                          {inq.email ? ` · ${inq.email}` : ''}
+                        </div>
+                        {inq.message && <p className="text-xs text-slate-400 pt-1">{inq.message}</p>}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => removeInquiry(inq.id)}
+                        className="flex items-center gap-1 px-3 py-1.5 rounded-lg border border-rose-500/30 text-rose-400 hover:bg-rose-500/10 text-xs font-medium cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>{t.admin.deleteInquiry}</span>
+                      </button>
+                    </div>
+                  ))
                 )}
               </div>
-              <div className="hidden sm:flex items-center gap-2 text-xs font-mono-num text-slate-400">
-                {isDeveloper && <span className="text-emerald-400">{t.admin.developerBadge} ·</span>}
-                <span>{user?.email}</span>
-              </div>
-            </div>
+            )}
 
-            <div className="flex-1 overflow-y-auto p-6">
-              {/* INVENTORY TAB */}
-              {tab === 'inventory' && (
-                <div className="space-y-4">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <div className="relative">
-                      <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
-                      <input
-                        type="text"
-                        value={search}
-                        onChange={(e) => setSearch(e.target.value)}
-                        placeholder={t.mapSection.locatePlaceholder}
-                        className="pl-8 pr-3 py-2 rounded-lg bg-[#04070f] border border-slate-700 text-xs text-white focus:outline-none focus:border-emerald-500 w-44"
-                      />
-                    </div>
+            {/* SETTINGS TAB */}
+            {tab === 'settings' && (
+              <form onSubmit={handleSaveSettings} className="max-w-lg space-y-4">
+                <div>
+                  <label className="block text-xs text-slate-400 mb-1.5">{t.admin.settingsProjectName}</label>
+                  <input
+                    type="text"
+                    required
+                    value={projName}
+                    onChange={(e) => setProjName(e.target.value)}
+                    className="w-full px-3.5 py-2.5 rounded-lg bg-[#04070f] border border-slate-700 text-sm text-white focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs text-slate-400 mb-1.5">{t.admin.settingsWhatsapp}</label>
+                  <input
+                    type="text"
+                    required
+                    value={waNum}
+                    onChange={(e) => setWaNum(e.target.value)}
+                    className="w-full px-3.5 py-2.5 rounded-lg bg-[#04070f] border border-slate-700 text-sm text-white font-mono-num focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs text-slate-400 mb-1.5">{t.admin.settingsPhone}</label>
+                  <input
+                    type="text"
+                    required
+                    value={phNum}
+                    onChange={(e) => setPhNum(e.target.value)}
+                    className="w-full px-3.5 py-2.5 rounded-lg bg-[#04070f] border border-slate-700 text-sm text-white font-mono-num focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs text-slate-400 mb-1.5">{t.admin.settingsDefaultRate}</label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={defRate}
+                    onChange={(e) => setDefRate(e.target.value)}
+                    className="w-full px-3.5 py-2.5 rounded-lg bg-[#04070f] border border-slate-700 text-sm text-white font-mono-num focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+
+                {settingsErr && <p className="text-xs text-rose-400">{settingsErr}</p>}
+
+                <div className="flex items-center gap-3 pt-2">
+                  <button
+                    type="submit"
+                    className="px-5 py-2.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-sm transition-colors cursor-pointer"
+                  >
+                    {t.admin.saveSettings}
+                  </button>
+                  {settingsSaved && (
+                    <span className="text-xs text-emerald-400 font-medium">{t.admin.saved}</span>
+                  )}
+                </div>
+              </form>
+            )}
+
+            {/* OWNER-ONLY CUSTOM USER MANAGEMENT TABLE */}
+            {tab === 'users' && isOwner && (
+              <div className="max-w-4xl space-y-6">
+                <div className="space-y-1">
+                  <h3 className="font-display text-base font-bold text-white">{t.admin.usersTitle}</h3>
+                  <p className="text-xs text-slate-400 leading-relaxed">{t.admin.usersDesc}</p>
+                </div>
+
+                <form
+                  onSubmit={handleCreateUser}
+                  className="p-4 rounded-xl bg-[#0b1326] border border-slate-800 space-y-3"
+                >
+                  <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                    <input
+                      type="text"
+                      required
+                      value={newUsername}
+                      onChange={(e) => setNewUsername(e.target.value)}
+                      placeholder={t.admin.usernamePlaceholder}
+                      maxLength={120}
+                      className="w-full px-3 py-2.5 rounded-lg bg-[#04070f] border border-slate-700 text-sm text-white font-mono-num placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+                    />
+                    <input
+                      type="password"
+                      required
+                      value={newPassword}
+                      onChange={(e) => setNewPassword(e.target.value)}
+                      placeholder={t.admin.passwordPlaceholder}
+                      minLength={6}
+                      className="w-full px-3 py-2.5 rounded-lg bg-[#04070f] border border-slate-700 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+                    />
+                    <input
+                      type="text"
+                      value={newDisplayName}
+                      onChange={(e) => setNewDisplayName(e.target.value)}
+                      placeholder={t.admin.displayNamePlaceholder}
+                      maxLength={80}
+                      className="w-full px-3 py-2.5 rounded-lg bg-[#04070f] border border-slate-700 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+                    />
                     <select
-                      value={filter}
-                      onChange={(e) => setFilter(e.target.value as 'all' | PlotStatus)}
-                      className="px-3 py-2 rounded-lg bg-[#04070f] border border-slate-700 text-xs text-white focus:outline-none focus:border-emerald-500"
+                      value={newRole}
+                      onChange={(e) => setNewRole(e.target.value as UserRole)}
+                      className="w-full px-3 py-2.5 rounded-lg bg-[#04070f] border border-slate-700 text-sm text-white focus:outline-none focus:border-emerald-500"
                     >
-                      <option value="all">{t.schedule.filterAll}</option>
-                      <option value="available">{t.status.available}</option>
-                      <option value="booked">{t.status.booked}</option>
-                      <option value="sold">{t.status.sold}</option>
+                      <option value="admin">{t.admin.roleAdmin}</option>
+                      <option value="owner">{t.admin.roleOwner}</option>
                     </select>
                   </div>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <button
+                      type="submit"
+                      disabled={creatingUser}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-xs transition-colors cursor-pointer disabled:opacity-60"
+                    >
+                      <UserPlus className="w-3.5 h-3.5" />
+                      <span>{creatingUser ? t.admin.addingUser : t.admin.addUserBtn}</span>
+                    </button>
+                    {userMsg && <span className="text-xs text-emerald-400">{userMsg}</span>}
+                    {userErr && <span className="text-xs text-rose-400">{userErr}</span>}
+                  </div>
+                </form>
 
-                  <div className="rounded-xl border border-slate-800 overflow-x-auto">
-                    <table className="w-full text-xs text-left whitespace-nowrap">
-                      <thead className="bg-[#0b1326] text-slate-400 border-b border-slate-800">
-                        <tr>
-                          <th className="px-4 py-3 font-semibold">{t.schedule.colPlot}</th>
-                          <th className="px-4 py-3 font-semibold text-right">{t.schedule.colSqft}</th>
-                          <th className="px-4 py-3 font-semibold">{t.admin.ratePlaceholder}</th>
-                          <th className="px-4 py-3 font-semibold">{t.schedule.colStatus}</th>
-                          <th className="px-4 py-3 font-semibold text-right">Sync</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-800/70">
-                        {filteredPlots.map((p) => {
-                          const draftVal = rateDrafts[p.id] ?? String(p.ratePerSqFt);
-                          const isSaving = savingPlotId === p.id;
-                          const isSaved = savedPlotId === p.id;
-                          return (
-                            <tr key={p.id} className="hover:bg-slate-800/30">
-                              <td className="px-4 py-2.5 font-mono-num font-bold text-white">{p.plotNumber}</td>
-                              <td className="px-4 py-2.5 text-right font-mono-num text-slate-300">
-                                {formatNumber(p.areaSqft, 0)}
-                              </td>
-                              <td className="px-4 py-2.5">
-                                <div className="flex items-center gap-1.5">
+                <div className="rounded-xl border border-slate-800 overflow-x-auto bg-[#0b1326]">
+                  <table className="w-full text-xs text-left whitespace-nowrap">
+                    <thead className="bg-[#050a14] text-slate-400 border-b border-slate-800">
+                      <tr>
+                        <th className="px-4 py-3 font-semibold">{t.admin.colUsername}</th>
+                        <th className="px-4 py-3 font-semibold">{t.admin.colName}</th>
+                        <th className="px-4 py-3 font-semibold">{t.admin.colRole}</th>
+                        <th className="px-4 py-3 font-semibold">{t.admin.colStatus}</th>
+                        <th className="px-4 py-3 font-semibold text-right">{t.admin.colActions}</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-800/70">
+                      {users.map((u) => {
+                        const isMe = u.id === user?.id;
+                        const isEnv = u.source === 'env';
+                        const isBusy = busyUserId === u.id;
+                        const isResetting = resetUserId === u.id;
+                        return (
+                          <tr key={u.id} className="hover:bg-slate-800/25">
+                            <td className="px-4 py-3 font-mono-num font-bold text-white">
+                              {u.username}
+                              {isMe && (
+                                <span className="ml-2 text-[11px] font-normal text-emerald-400">
+                                  ({t.admin.youBadge})
+                                </span>
+                              )}
+                            </td>
+                            <td className="px-4 py-3 text-slate-300">{u.displayName}</td>
+                            <td className="px-4 py-3 text-slate-200">
+                              {u.role === 'owner' ? t.admin.roleOwner : t.admin.roleAdmin}
+                            </td>
+                            <td className="px-4 py-3">
+                              <span
+                                className={
+                                  u.active ? 'text-emerald-400 font-medium' : 'text-rose-400 font-medium'
+                                }
+                              >
+                                {u.active ? t.admin.statusActive : t.admin.statusDisabled}
+                              </span>
+                            </td>
+                            <td className="px-4 py-3 text-right">
+                              {isEnv ? (
+                                <span className="text-slate-400">{t.admin.envBadge}</span>
+                              ) : isResetting ? (
+                                <div className="inline-flex items-center gap-1.5">
                                   <input
-                                    type="number"
-                                    min={0}
-                                    value={draftVal}
-                                    onChange={(e) =>
-                                      setRateDrafts((prev) => ({ ...prev, [p.id]: e.target.value }))
-                                    }
-                                    className="w-24 px-2 py-1 rounded bg-[#04070f] border border-slate-700 text-xs text-white font-mono-num focus:outline-none focus:border-emerald-500"
+                                    type="password"
+                                    value={resetPasswordVal}
+                                    onChange={(e) => setResetPasswordVal(e.target.value)}
+                                    placeholder={t.admin.newPasswordPlaceholder}
+                                    className="w-40 px-2 py-1 rounded bg-[#04070f] border border-slate-700 text-xs text-white focus:outline-none focus:border-emerald-500"
                                   />
                                   <button
                                     type="button"
-                                    disabled={isSaving}
-                                    onClick={() => handleRateSave(p.id, p.status, p.ratePerSqFt, p.notes)}
-                                    className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-medium cursor-pointer"
+                                    disabled={isBusy}
+                                    onClick={() => handleResetPassword(u.id)}
+                                    className="px-2.5 py-1 rounded bg-emerald-500 text-slate-950 font-semibold cursor-pointer"
                                   >
-                                    {t.admin.saveRate}
+                                    {t.admin.savePwdBtn}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setResetUserId(null);
+                                      setResetPasswordVal('');
+                                    }}
+                                    className="px-2 py-1 rounded border border-slate-700 text-slate-300 cursor-pointer"
+                                  >
+                                    {t.admin.cancelBtn}
                                   </button>
                                 </div>
-                              </td>
-                              <td className="px-4 py-2.5">
-                                <div className="flex items-center gap-1">
-                                  {(['available', 'booked', 'sold'] as const).map((st) => {
-                                    const active = p.status === st;
-                                    const cls = active
-                                      ? st === 'available'
-                                        ? 'bg-emerald-500 text-slate-950'
-                                        : st === 'booked'
-                                          ? 'bg-amber-500 text-slate-950'
-                                          : 'bg-rose-500 text-white'
-                                      : 'bg-slate-900 text-slate-400 hover:text-white border border-slate-800';
-                                    return (
+                              ) : (
+                                <div className="inline-flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    onClick={() => {
+                                      setResetUserId(u.id);
+                                      setResetPasswordVal('');
+                                    }}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-slate-700 text-slate-200 hover:border-slate-500 cursor-pointer"
+                                  >
+                                    <KeyRound className="w-3 h-3" />
+                                    <span>{t.admin.resetPwdBtn}</span>
+                                  </button>
+                                  {!isMe && (
+                                    <>
                                       <button
-                                        key={st}
                                         type="button"
-                                        disabled={isSaving}
-                                        onClick={() => handleStatusChange(p.id, st, p.ratePerSqFt, p.notes)}
-                                        className={`px-2.5 py-1 rounded text-[11px] font-semibold transition-colors cursor-pointer ${cls}`}
+                                        disabled={isBusy}
+                                        onClick={() => handleToggleActive(u.id, u.active)}
+                                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-amber-500/30 text-amber-300 hover:bg-amber-500/10 cursor-pointer"
                                       >
-                                        {t.status[st]}
+                                        <Power className="w-3 h-3" />
+                                        <span>{u.active ? t.admin.disableBtn : t.admin.enableBtn}</span>
                                       </button>
-                                    );
-                                  })}
+                                      <button
+                                        type="button"
+                                        disabled={isBusy}
+                                        onClick={() => handleDeleteUser(u.id)}
+                                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-rose-500/30 text-rose-400 hover:bg-rose-500/10 cursor-pointer"
+                                      >
+                                        <Trash2 className="w-3 h-3" />
+                                        <span>{t.admin.removeAdmin}</span>
+                                      </button>
+                                    </>
+                                  )}
                                 </div>
-                              </td>
-                              <td className="px-4 py-2.5 text-right text-emerald-400">
-                                {isSaved ? (
-                                  <span className="inline-flex items-center gap-1 text-[11px]">
-                                    <Check className="w-3.5 h-3.5" /> {t.admin.saved}
-                                  </span>
-                                ) : isSaving ? (
-                                  <span className="text-[11px] text-slate-400">...</span>
-                                ) : null}
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
                 </div>
-              )}
+              </div>
+            )}
 
-              {/* INQUIRIES TAB */}
-              {tab === 'inquiries' && (
-                <div className="space-y-3">
-                  {inquiries.length === 0 ? (
-                    <p className="text-sm text-slate-400 py-10 text-center">{t.admin.noInquiries}</p>
-                  ) : (
-                    inquiries.map((inq) => (
-                      <div
-                        key={inq.id}
-                        className="flex flex-wrap items-start justify-between gap-4 p-4 rounded-xl bg-[#0b1326] border border-slate-800"
-                      >
-                        <div className="space-y-1 text-sm">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="font-bold text-white">{inq.name}</span>
-                            <span className="text-slate-500">·</span>
-                            <span className="font-mono-num text-emerald-400">
-                              {t.plotModal.plotLabel} {inq.plotNumber}
-                            </span>
-                            {inq.preferredDate && (
-                              <>
-                                <span className="text-slate-500">·</span>
-                                <span className="text-xs text-slate-400 font-mono-num">
-                                  {inq.preferredDate}
-                                </span>
-                              </>
-                            )}
-                          </div>
-                          <div className="text-xs text-slate-300 font-mono-num">
-                            {inq.phone}
-                            {inq.email ? ` · ${inq.email}` : ''}
-                          </div>
-                          {inq.message && <p className="text-xs text-slate-400 pt-1">{inq.message}</p>}
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => removeInquiry(inq.id)}
-                          className="flex items-center gap-1 px-3 py-1.5 rounded-lg border border-rose-500/30 text-rose-400 hover:bg-rose-500/10 text-xs font-medium cursor-pointer"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                          <span>{t.admin.deleteInquiry}</span>
-                        </button>
-                      </div>
-                    ))
-                  )}
-                </div>
-              )}
-
-              {/* SETTINGS TAB */}
-              {tab === 'settings' && (
-                <form onSubmit={handleSaveSettings} className="max-w-lg space-y-4">
-                  <div>
-                    <label className="block text-xs text-slate-400 mb-1.5">{t.admin.settingsProjectName}</label>
-                    <input
-                      type="text"
-                      required
-                      value={projName}
-                      onChange={(e) => setProjName(e.target.value)}
-                      className="w-full px-3.5 py-2.5 rounded-lg bg-[#04070f] border border-slate-700 text-sm text-white focus:outline-none focus:border-emerald-500"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs text-slate-400 mb-1.5">{t.admin.settingsWhatsapp}</label>
-                    <input
-                      type="text"
-                      required
-                      value={waNum}
-                      onChange={(e) => setWaNum(e.target.value)}
-                      className="w-full px-3.5 py-2.5 rounded-lg bg-[#04070f] border border-slate-700 text-sm text-white font-mono-num focus:outline-none focus:border-emerald-500"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs text-slate-400 mb-1.5">{t.admin.settingsPhone}</label>
-                    <input
-                      type="text"
-                      required
-                      value={phNum}
-                      onChange={(e) => setPhNum(e.target.value)}
-                      className="w-full px-3.5 py-2.5 rounded-lg bg-[#04070f] border border-slate-700 text-sm text-white font-mono-num focus:outline-none focus:border-emerald-500"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs text-slate-400 mb-1.5">{t.admin.settingsDefaultRate}</label>
-                    <input
-                      type="number"
-                      min={0}
-                      value={defRate}
-                      onChange={(e) => setDefRate(e.target.value)}
-                      className="w-full px-3.5 py-2.5 rounded-lg bg-[#04070f] border border-slate-700 text-sm text-white font-mono-num focus:outline-none focus:border-emerald-500"
-                    />
-                  </div>
-
-                  <div className="flex items-center gap-3 pt-2">
-                    <button
-                      type="submit"
-                      className="px-5 py-2.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-sm transition-colors cursor-pointer"
-                    >
-                      {t.admin.saveSettings}
-                    </button>
-                    {settingsSaved && (
-                      <span className="text-xs text-emerald-400 font-medium">{t.admin.saved}</span>
-                    )}
-                  </div>
-                </form>
-              )}
-
-              {/* DEVELOPER-ONLY COMPANY ADMINS TAB */}
-              {tab === 'admins' && isDeveloper && (
-                <div className="max-w-2xl space-y-6">
-                  <div className="space-y-1">
-                    <h3 className="font-display text-base font-bold text-white">{t.admin.adminsTitle}</h3>
-                    <p className="text-xs text-slate-400 leading-relaxed">{t.admin.adminsDesc}</p>
-                  </div>
-
-                  <form
-                    onSubmit={handleAddCompanyAdmin}
-                    className="p-4 rounded-xl bg-[#0b1326] border border-slate-800 space-y-3"
-                  >
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {/* CHANGE MY PASSWORD TAB */}
+            {tab === 'password' && (
+              <div className="max-w-md space-y-4">
+                <h3 className="font-display text-base font-bold text-white">{t.admin.changePwdTitle}</h3>
+                {user?.source === 'env' ? (
+                  <p className="text-xs text-slate-400 bg-[#0b1326] border border-slate-800 rounded-xl p-4">
+                    {t.admin.envPwdNotice}
+                  </p>
+                ) : (
+                  <form onSubmit={handleChangeMyPassword} className="space-y-3.5">
+                    <div>
+                      <label className="block text-xs text-slate-400 mb-1.5">{t.admin.currentPwdLabel}</label>
                       <input
-                        type="email"
+                        type="password"
                         required
-                        value={newAdminEmail}
-                        onChange={(e) => setNewAdminEmail(e.target.value)}
-                        placeholder={t.admin.adminEmailPlaceholder}
-                        maxLength={160}
-                        className="w-full px-3.5 py-2.5 rounded-lg bg-[#04070f] border border-slate-700 text-sm text-white font-mono-num placeholder-slate-500 focus:outline-none focus:border-emerald-500"
-                      />
-                      <input
-                        type="text"
-                        value={newAdminLabel}
-                        onChange={(e) => setNewAdminLabel(e.target.value)}
-                        placeholder={t.admin.adminLabelPlaceholder}
-                        maxLength={100}
-                        className="w-full px-3.5 py-2.5 rounded-lg bg-[#04070f] border border-slate-700 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+                        autoComplete="current-password"
+                        value={currentPwd}
+                        onChange={(e) => setCurrentPwd(e.target.value)}
+                        className="w-full px-3.5 py-2.5 rounded-lg bg-[#04070f] border border-slate-700 text-sm text-white focus:outline-none focus:border-emerald-500"
                       />
                     </div>
-                    <div className="flex flex-wrap items-center gap-3">
+                    <div>
+                      <label className="block text-xs text-slate-400 mb-1.5">{t.admin.newPwdLabel}</label>
+                      <input
+                        type="password"
+                        required
+                        minLength={6}
+                        autoComplete="new-password"
+                        value={nextPwd}
+                        onChange={(e) => setNextPwd(e.target.value)}
+                        placeholder={t.admin.passwordPlaceholder}
+                        className="w-full px-3.5 py-2.5 rounded-lg bg-[#04070f] border border-slate-700 text-sm text-white focus:outline-none focus:border-emerald-500"
+                      />
+                    </div>
+                    {pwdErr && <p className="text-xs text-rose-400">{pwdErr}</p>}
+                    <div className="flex items-center gap-3 pt-1">
                       <button
                         type="submit"
-                        disabled={addingAdmin}
-                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-xs transition-colors cursor-pointer disabled:opacity-60"
+                        disabled={pwdSaving}
+                        className="px-5 py-2.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-sm transition-colors cursor-pointer disabled:opacity-60"
                       >
-                        <UserPlus className="w-3.5 h-3.5" />
-                        <span>{addingAdmin ? t.admin.addingAdmin : t.admin.addAdminBtn}</span>
+                        {t.admin.changePwdBtn}
                       </button>
-                      {adminMsg && <span className="text-xs text-emerald-400">{adminMsg}</span>}
-                      {adminErr && <span className="text-xs text-rose-400">{adminErr}</span>}
+                      {pwdMsg && <span className="text-xs text-emerald-400">{pwdMsg}</span>}
                     </div>
                   </form>
+                )}
+              </div>
+            )}
+          </div>
+        </>
+      )}
+    </div>
+  );
 
-                  <div className="rounded-xl border border-slate-800 divide-y divide-slate-800/70 bg-[#0b1326]">
-                    {companyAdmins.map((adm) => (
-                      <div key={adm.email} className="flex items-center justify-between gap-4 px-4 py-3">
-                        <div className="min-w-0">
-                          <div className="font-mono-num text-sm text-white truncate">{adm.email}</div>
-                          {adm.label && <div className="text-xs text-slate-400">{adm.label}</div>}
-                        </div>
-                        {adm.builtIn ? (
-                          <span className="text-xs text-slate-400 shrink-0">{t.admin.builtInBadge}</span>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => removeCompanyAdmin(adm.email)}
-                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-rose-500/30 text-rose-400 hover:bg-rose-500/10 text-xs font-medium cursor-pointer shrink-0"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                            <span>{t.admin.removeAdmin}</span>
-                          </button>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
-          </>
-        )}
-      </div>
+  if (fullPage) {
+    return shellContent;
+  }
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80"
+      onClick={onClose}
+      role="dialog"
+      aria-modal="true"
+    >
+      {shellContent}
     </div>
   );
 }

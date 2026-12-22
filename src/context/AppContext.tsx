@@ -1,40 +1,46 @@
 import { createContext, useContext, useEffect, useMemo, useState, ReactNode, useCallback } from 'react';
-import { onAuthStateChanged, signOut, User } from 'firebase/auth';
-import {
-  collection,
-  doc,
-  getDoc,
-  onSnapshot,
-  setDoc,
-  addDoc,
-  deleteDoc,
-  query,
-  limit,
-  orderBy,
-  serverTimestamp,
-} from 'firebase/firestore';
-import {
-  ADMIN_EMAIL,
-  DEVELOPER_EMAIL,
-  auth,
-  db,
-  handleFirestoreError,
-  OperationType,
-  signInWithGoogleLocked,
-  testConnection,
-} from '../lib/firebase';
 import { CAD_PLOTS, PROJECT_META } from '../data/cadData';
 import {
+  AppUserRecord,
   BuyerInquiry,
-  CompanyAdminRecord,
   Language,
   MergedPlot,
   PlotLiveRecord,
   PlotStatus,
   ProjectSettings,
+  UserRole,
 } from '../types';
 
 const LANG_KEY = 'dewada_green_lang';
+
+async function apiRequest<T>(
+  url: string,
+  options: RequestInit & { token?: string | null } = {}
+): Promise<T> {
+  const { token, headers, ...rest } = options;
+  const finalHeaders: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...((headers as Record<string, string>) || {}),
+  };
+  if (token) {
+    finalHeaders.Authorization = `Bearer ${token}`;
+  }
+  const res = await fetch(url, { ...rest, headers: finalHeaders });
+  let data: unknown = null;
+  try {
+    data = await res.json();
+  } catch {
+    data = null;
+  }
+  if (!res.ok) {
+    const errMsg =
+      data && typeof data === 'object' && 'error' in data && typeof (data as { error?: unknown }).error === 'string'
+        ? (data as { error: string }).error
+        : `Request failed (${res.status})`;
+    throw new Error(errMsg);
+  }
+  return data as T;
+}
 
 interface AppContextValue {
   lang: Language;
@@ -43,12 +49,15 @@ interface AppContextValue {
   plots: MergedPlot[];
   counts: { available: number; booked: number; sold: number; total: number };
   settings: ProjectSettings;
-  user: User | null;
+  user: AppUserRecord | null;
   authReady: boolean;
-  isDeveloper: boolean;
+  needsSetup: boolean;
+  isOwner: boolean;
   isAdmin: boolean;
-  signInAdmin: () => Promise<void>;
-  signOutAdmin: () => Promise<void>;
+  login: (username: string, password: string) => Promise<void>;
+  setupOwner: (username: string, password: string, displayName?: string) => Promise<void>;
+  logout: () => void;
+  changeMyPassword: (currentPassword: string, newPassword: string) => Promise<void>;
   updatePlot: (plotId: string, patch: { status: PlotStatus; ratePerSqFt: number; notes?: string }) => Promise<void>;
   saveSettings: (next: ProjectSettings) => Promise<void>;
   submitInquiry: (payload: {
@@ -62,9 +71,19 @@ interface AppContextValue {
   }) => Promise<void>;
   inquiries: BuyerInquiry[];
   removeInquiry: (id: string) => Promise<void>;
-  companyAdmins: CompanyAdminRecord[];
-  addCompanyAdmin: (email: string, label?: string) => Promise<void>;
-  removeCompanyAdmin: (email: string) => Promise<void>;
+  users: AppUserRecord[];
+  refreshUsers: () => Promise<void>;
+  createUser: (payload: {
+    username: string;
+    password: string;
+    displayName?: string;
+    role: UserRole;
+  }) => Promise<void>;
+  updateUser: (
+    id: string,
+    patch: { displayName?: string; role?: UserRole; active?: boolean; password?: string }
+  ) => Promise<void>;
+  deleteUser: (id: string) => Promise<void>;
   dataLoaded: boolean;
 }
 
@@ -80,9 +99,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
   });
 
-  const [user, setUser] = useState<User | null>(null);
+  // Bearer token held strictly in React memory (never persisted in localStorage or sessionStorage)
+  const [token, setToken] = useState<string | null>(null);
+  const [user, setUser] = useState<AppUserRecord | null>(null);
   const [authReady, setAuthReady] = useState(false);
-  const [isDynamicAdmin, setIsDynamicAdmin] = useState(false);
+  const [needsSetup, setNeedsSetup] = useState(false);
+
   const [liveMap, setLiveMap] = useState<Record<string, PlotLiveRecord>>({});
   const [dataLoaded, setDataLoaded] = useState(false);
   const [settings, setSettings] = useState<ProjectSettings>({
@@ -92,7 +114,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     defaultRatePerSqFt: PROJECT_META.defaultRatePerSqFt,
   });
   const [inquiries, setInquiries] = useState<BuyerInquiry[]>([]);
-  const [companyAdmins, setCompanyAdmins] = useState<CompanyAdminRecord[]>([]);
+  const [users, setUsers] = useState<AppUserRecord[]>([]);
 
   const setLang = useCallback((next: Language) => {
     setLangState(next);
@@ -112,168 +134,104 @@ export function AppProvider({ children }: { children: ReactNode }) {
     document.documentElement.lang = lang;
   }, [lang]);
 
-  useEffect(() => {
-    testConnection();
-    const unsub = onAuthStateChanged(auth, (u) => {
-      setUser(u);
-      setAuthReady(true);
-    });
-    return unsub;
-  }, []);
-
-  const normalizedEmail = user?.email?.toLowerCase() ?? '';
-  const isDeveloper = Boolean(user && user.emailVerified && normalizedEmail === DEVELOPER_EMAIL.toLowerCase());
-  const isInitialAdmin = Boolean(user && user.emailVerified && normalizedEmail === ADMIN_EMAIL.toLowerCase());
-
-  // Check dynamic company admin allowlist for signed-in verified users
-  useEffect(() => {
-    let active = true;
-    if (!authReady || !user || !user.emailVerified || !normalizedEmail || isDeveloper || isInitialAdmin) {
-      setIsDynamicAdmin(false);
-      return;
+  // Load public plot statuses & settings (zero login required for buyers)
+  const loadPublicState = useCallback(async () => {
+    try {
+      const data = await apiRequest<{
+        plots: Record<string, PlotLiveRecord>;
+        settings: Partial<ProjectSettings>;
+      }>('/api/public/state');
+      if (data.plots && typeof data.plots === 'object') {
+        setLiveMap(data.plots);
+      }
+      if (data.settings) {
+        setSettings((prev) => ({
+          projectName:
+            typeof data.settings.projectName === 'string' && data.settings.projectName.trim()
+              ? data.settings.projectName
+              : prev.projectName,
+          whatsappNumber:
+            typeof data.settings.whatsappNumber === 'string' && data.settings.whatsappNumber.trim()
+              ? data.settings.whatsappNumber
+              : prev.whatsappNumber,
+          phoneNumber:
+            typeof data.settings.phoneNumber === 'string' && data.settings.phoneNumber.trim()
+              ? data.settings.phoneNumber
+              : prev.phoneNumber,
+          defaultRatePerSqFt:
+            typeof data.settings.defaultRatePerSqFt === 'number' &&
+            Number.isFinite(data.settings.defaultRatePerSqFt)
+              ? data.settings.defaultRatePerSqFt
+              : prev.defaultRatePerSqFt,
+        }));
+      }
+    } catch (err) {
+      console.warn('Public state fetch warning:', err instanceof Error ? err.message : err);
+    } finally {
+      setDataLoaded(true);
     }
-    getDoc(doc(db, 'admin_emails', normalizedEmail))
-      .then((snap) => {
-        if (active) setIsDynamicAdmin(snap.exists());
-      })
-      .catch(() => {
-        if (active) setIsDynamicAdmin(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [authReady, user, normalizedEmail, isDeveloper, isInitialAdmin]);
-
-  const isAdmin = isDeveloper || isInitialAdmin || isDynamicAdmin;
-
-  // Public live plots listener (zero login required for visitors/buyers)
-  useEffect(() => {
-    const q = query(collection(db, 'plots'), limit(100));
-    const unsub = onSnapshot(
-      q,
-      (snap) => {
-        const next: Record<string, PlotLiveRecord> = {};
-        snap.forEach((docSnap) => {
-          const data = docSnap.data() as PlotLiveRecord;
-          if (data.plotId) {
-            next[data.plotId] = data;
-          }
-        });
-        setLiveMap(next);
-        setDataLoaded(true);
-      },
-      (err) => {
-        console.warn('Plots listener warning:', err.message);
-        setDataLoaded(true);
-      }
-    );
-    return unsub;
   }, []);
 
-  // Public settings/main listener
-  useEffect(() => {
-    const ref = doc(db, 'settings', 'main');
-    const unsub = onSnapshot(
-      ref,
-      (snap) => {
-        if (snap.exists()) {
-          const d = snap.data() as Partial<ProjectSettings>;
-          setSettings((prev) => ({
-            projectName: typeof d.projectName === 'string' && d.projectName.trim() ? d.projectName : prev.projectName,
-            whatsappNumber:
-              typeof d.whatsappNumber === 'string' && d.whatsappNumber.trim()
-                ? d.whatsappNumber
-                : prev.whatsappNumber,
-            phoneNumber:
-              typeof d.phoneNumber === 'string' && d.phoneNumber.trim() ? d.phoneNumber : prev.phoneNumber,
-            defaultRatePerSqFt:
-              typeof d.defaultRatePerSqFt === 'number' && Number.isFinite(d.defaultRatePerSqFt)
-                ? d.defaultRatePerSqFt
-                : prev.defaultRatePerSqFt,
-          }));
-        }
-      },
-      (err) => {
-        console.warn('Settings listener warning:', err.message);
-      }
-    );
-    return unsub;
+  const refreshAuthStatus = useCallback(async () => {
+    try {
+      const status = await apiRequest<{ needsSetup: boolean }>('/api/auth/status');
+      setNeedsSetup(Boolean(status.needsSetup));
+    } catch {
+      setNeedsSetup(false);
+    } finally {
+      setAuthReady(true);
+    }
   }, []);
 
-  // Admin-only inquiries live listener
   useEffect(() => {
-    if (!authReady || !isAdmin) {
+    loadPublicState();
+    refreshAuthStatus();
+  }, [loadPublicState, refreshAuthStatus]);
+
+  const isOwner = Boolean(user && user.role === 'owner' && user.active);
+  const isAdmin = Boolean(user && user.active);
+
+  const refreshInquiries = useCallback(async () => {
+    if (!token || !isAdmin) {
       setInquiries([]);
       return;
     }
-    const q = query(collection(db, 'inquiries'), orderBy('createdAt', 'desc'), limit(100));
-    const unsub = onSnapshot(
-      q,
-      (snap) => {
-        const list: BuyerInquiry[] = [];
-        snap.forEach((d) => {
-          const data = d.data() as Record<string, unknown>;
-          const ts = data.createdAt as { toMillis?: () => number } | undefined;
-          list.push({
-            id: d.id,
-            plotId: String(data.plotId ?? ''),
-            plotNumber: String(data.plotNumber ?? ''),
-            name: String(data.name ?? ''),
-            phone: String(data.phone ?? ''),
-            email: data.email ? String(data.email) : undefined,
-            preferredDate: data.preferredDate ? String(data.preferredDate) : undefined,
-            message: data.message ? String(data.message) : undefined,
-            language: data.language === 'mr' ? 'mr' : 'en',
-            createdAtMillis: ts?.toMillis ? ts.toMillis() : undefined,
-          });
-        });
-        setInquiries(list);
-      },
-      (err) => {
-        handleFirestoreError(err, OperationType.LIST, 'inquiries');
-      }
-    );
-    return unsub;
-  }, [authReady, isAdmin]);
+    try {
+      const data = await apiRequest<{ inquiries: BuyerInquiry[] }>('/api/inquiries', { token });
+      setInquiries(Array.isArray(data.inquiries) ? data.inquiries : []);
+    } catch (err) {
+      console.warn('Inquiries fetch warning:', err instanceof Error ? err.message : err);
+    }
+  }, [token, isAdmin]);
 
-  // Developer-only live list of company admins
-  useEffect(() => {
-    if (!authReady || !isDeveloper) {
-      setCompanyAdmins([]);
+  const refreshUsers = useCallback(async () => {
+    if (!token || !isOwner) {
+      setUsers([]);
       return;
     }
-    const q = query(collection(db, 'admin_emails'), limit(50));
-    const unsub = onSnapshot(
-      q,
-      (snap) => {
-        const list: CompanyAdminRecord[] = [
-          {
-            email: ADMIN_EMAIL.toLowerCase(),
-            label: 'Primary Company Admin',
-            addedBy: 'system',
-            builtIn: true,
-          },
-        ];
-        snap.forEach((d) => {
-          const data = d.data() as Record<string, unknown>;
-          const email = String(data.email ?? d.id).toLowerCase();
-          if (email === ADMIN_EMAIL.toLowerCase()) return;
-          const ts = data.createdAt as { toMillis?: () => number } | undefined;
-          list.push({
-            email,
-            label: data.label ? String(data.label) : undefined,
-            addedBy: String(data.addedBy ?? DEVELOPER_EMAIL),
-            createdAtMillis: ts?.toMillis ? ts.toMillis() : undefined,
-          });
-        });
-        setCompanyAdmins(list);
-      },
-      (err) => {
-        handleFirestoreError(err, OperationType.LIST, 'admin_emails');
-      }
-    );
-    return unsub;
-  }, [authReady, isDeveloper]);
+    try {
+      const data = await apiRequest<{ users: AppUserRecord[] }>('/api/users', { token });
+      setUsers(Array.isArray(data.users) ? data.users : []);
+    } catch (err) {
+      console.warn('Users fetch warning:', err instanceof Error ? err.message : err);
+    }
+  }, [token, isOwner]);
+
+  useEffect(() => {
+    if (token && isAdmin) {
+      refreshInquiries();
+    } else {
+      setInquiries([]);
+    }
+  }, [token, isAdmin, refreshInquiries]);
+
+  useEffect(() => {
+    if (token && isOwner) {
+      refreshUsers();
+    } else {
+      setUsers([]);
+    }
+  }, [token, isOwner, refreshUsers]);
 
   const plots: MergedPlot[] = useMemo(() => {
     return CAD_PLOTS.map((cad) => {
@@ -306,50 +264,72 @@ export function AppProvider({ children }: { children: ReactNode }) {
     return { available, booked, sold, total: plots.length };
   }, [plots]);
 
-  const signInAdmin = useCallback(async () => {
-    await signInWithGoogleLocked();
+  const login = useCallback(async (username: string, password: string) => {
+    const res = await apiRequest<{ token: string; user: AppUserRecord }>('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ username, password }),
+    });
+    setToken(res.token);
+    setUser(res.user);
+    setNeedsSetup(false);
   }, []);
 
-  const signOutAdmin = useCallback(async () => {
-    await signOut(auth);
+  const setupOwner = useCallback(async (username: string, password: string, displayName?: string) => {
+    const res = await apiRequest<{ token: string; user: AppUserRecord }>('/api/auth/setup', {
+      method: 'POST',
+      body: JSON.stringify({ username, password, displayName }),
+    });
+    setToken(res.token);
+    setUser(res.user);
+    setNeedsSetup(false);
   }, []);
+
+  const logout = useCallback(() => {
+    setToken(null);
+    setUser(null);
+    setInquiries([]);
+    setUsers([]);
+  }, []);
+
+  const changeMyPassword = useCallback(
+    async (currentPassword: string, newPassword: string) => {
+      const res = await apiRequest<{ token: string; user: AppUserRecord }>('/api/auth/change-password', {
+        method: 'POST',
+        token,
+        body: JSON.stringify({ currentPassword, newPassword }),
+      });
+      setToken(res.token);
+      setUser(res.user);
+    },
+    [token]
+  );
 
   const updatePlot = useCallback(
     async (plotId: string, patch: { status: PlotStatus; ratePerSqFt: number; notes?: string }) => {
-      const safeId = plotId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 16);
-      const safeRate = Math.max(0, Math.min(1000000, Number(patch.ratePerSqFt) || 0));
-      const payload: Record<string, unknown> = {
-        plotId: safeId,
-        status: patch.status,
-        ratePerSqFt: safeRate,
-        updatedAt: serverTimestamp(),
-      };
-      if (patch.notes !== undefined) {
-        payload.notes = patch.notes.trim().slice(0, 500);
-      }
-      try {
-        await setDoc(doc(db, 'plots', safeId), payload, { merge: false });
-      } catch (err) {
-        handleFirestoreError(err, OperationType.WRITE, `plots/${safeId}`);
-      }
+      const res = await apiRequest<{ plot: PlotLiveRecord }>(
+        `/api/plots/${encodeURIComponent(plotId)}`,
+        {
+          method: 'PUT',
+          token,
+          body: JSON.stringify(patch),
+        }
+      );
+      setLiveMap((prev) => ({ ...prev, [res.plot.plotId]: res.plot }));
     },
-    []
+    [token]
   );
 
-  const saveSettings = useCallback(async (next: ProjectSettings) => {
-    const payload = {
-      projectName: next.projectName.trim().slice(0, 100),
-      whatsappNumber: next.whatsappNumber.trim().slice(0, 20),
-      phoneNumber: next.phoneNumber.trim().slice(0, 20),
-      defaultRatePerSqFt: Math.max(0, Math.min(1000000, Number(next.defaultRatePerSqFt) || 0)),
-      updatedAt: serverTimestamp(),
-    };
-    try {
-      await setDoc(doc(db, 'settings', 'main'), payload, { merge: false });
-    } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, 'settings/main');
-    }
-  }, []);
+  const saveSettings = useCallback(
+    async (next: ProjectSettings) => {
+      const res = await apiRequest<{ settings: ProjectSettings }>('/api/settings', {
+        method: 'PUT',
+        token,
+        body: JSON.stringify(next),
+      });
+      setSettings(res.settings);
+    },
+    [token]
+  );
 
   const submitInquiry = useCallback(
     async (input: {
@@ -361,60 +341,68 @@ export function AppProvider({ children }: { children: ReactNode }) {
       preferredDate?: string;
       message?: string;
     }) => {
-      const payload: Record<string, unknown> = {
-        plotId: input.plotId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 16),
-        plotNumber: input.plotNumber.trim().slice(0, 16),
-        name: input.name.trim().slice(0, 120),
-        phone: input.phone.trim().slice(0, 20),
-        language: lang,
-        createdAt: serverTimestamp(),
-      };
-      if (input.email?.trim()) payload.email = input.email.trim().slice(0, 160);
-      if (input.preferredDate?.trim()) payload.preferredDate = input.preferredDate.trim().slice(0, 32);
-      if (input.message?.trim()) payload.message = input.message.trim().slice(0, 1000);
-
-      try {
-        await addDoc(collection(db, 'inquiries'), payload);
-      } catch (err) {
-        handleFirestoreError(err, OperationType.CREATE, 'inquiries');
+      await apiRequest<{ ok: boolean }>('/api/inquiries', {
+        method: 'POST',
+        body: JSON.stringify({ ...input, language: lang }),
+      });
+      if (token && isAdmin) {
+        refreshInquiries();
       }
     },
-    [lang]
+    [lang, token, isAdmin, refreshInquiries]
   );
 
-  const removeInquiry = useCallback(async (id: string) => {
-    try {
-      await deleteDoc(doc(db, 'inquiries', id));
-    } catch (err) {
-      handleFirestoreError(err, OperationType.DELETE, `inquiries/${id}`);
-    }
-  }, []);
+  const removeInquiry = useCallback(
+    async (id: string) => {
+      await apiRequest<{ ok: boolean }>(`/api/inquiries/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+        token,
+      });
+      setInquiries((prev) => prev.filter((item) => item.id !== id));
+    },
+    [token]
+  );
 
-  const addCompanyAdmin = useCallback(async (rawEmail: string, label?: string) => {
-    const email = rawEmail.trim().toLowerCase();
-    const payload: Record<string, unknown> = {
-      email,
-      addedBy: DEVELOPER_EMAIL.toLowerCase(),
-      createdAt: serverTimestamp(),
-    };
-    if (label?.trim()) {
-      payload.label = label.trim().slice(0, 100);
-    }
-    try {
-      await setDoc(doc(db, 'admin_emails', email), payload, { merge: false });
-    } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, `admin_emails/${email}`);
-    }
-  }, []);
+  const createUser = useCallback(
+    async (payload: { username: string; password: string; displayName?: string; role: UserRole }) => {
+      const res = await apiRequest<{ user: AppUserRecord }>('/api/users', {
+        method: 'POST',
+        token,
+        body: JSON.stringify(payload),
+      });
+      setUsers((prev) => [...prev, res.user]);
+    },
+    [token]
+  );
 
-  const removeCompanyAdmin = useCallback(async (rawEmail: string) => {
-    const email = rawEmail.trim().toLowerCase();
-    try {
-      await deleteDoc(doc(db, 'admin_emails', email));
-    } catch (err) {
-      handleFirestoreError(err, OperationType.DELETE, `admin_emails/${email}`);
-    }
-  }, []);
+  const updateUser = useCallback(
+    async (
+      id: string,
+      patch: { displayName?: string; role?: UserRole; active?: boolean; password?: string }
+    ) => {
+      const res = await apiRequest<{ user: AppUserRecord }>(`/api/users/${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        token,
+        body: JSON.stringify(patch),
+      });
+      setUsers((prev) => prev.map((u) => (u.id === id ? res.user : u)));
+      if (user?.id === id) {
+        setUser(res.user);
+      }
+    },
+    [token, user?.id]
+  );
+
+  const deleteUser = useCallback(
+    async (id: string) => {
+      await apiRequest<{ ok: boolean }>(`/api/users/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+        token,
+      });
+      setUsers((prev) => prev.filter((u) => u.id !== id));
+    },
+    [token]
+  );
 
   return (
     <AppContext.Provider
@@ -427,18 +415,23 @@ export function AppProvider({ children }: { children: ReactNode }) {
         settings,
         user,
         authReady,
-        isDeveloper,
+        needsSetup,
+        isOwner,
         isAdmin,
-        signInAdmin,
-        signOutAdmin,
+        login,
+        setupOwner,
+        logout,
+        changeMyPassword,
         updatePlot,
         saveSettings,
         submitInquiry,
         inquiries,
         removeInquiry,
-        companyAdmins,
-        addCompanyAdmin,
-        removeCompanyAdmin,
+        users,
+        refreshUsers,
+        createUser,
+        updateUser,
+        deleteUser,
         dataLoaded,
       }}
     >
