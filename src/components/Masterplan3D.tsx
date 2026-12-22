@@ -12,6 +12,7 @@ import {
 } from '../data/cadData';
 import { MapTheme, MergedPlot, PlotStatus, Point2D } from '../types';
 import { MasterplanSVG } from './MasterplanSVG';
+import { getEffectivePlotColor } from '../utils/plotColors';
 
 export interface CameraHandle {
   zoomIn: () => void;
@@ -28,6 +29,7 @@ interface Masterplan3DProps {
   selectedPlotId: string | null;
   statusFilter: PlotStatus | 'all';
   colorFilter?: string | null;
+  colorLegend?: Record<string, string>;
   showOverlay: boolean;
   theme: MapTheme;
   viewMode: '3d' | '2d';
@@ -213,7 +215,7 @@ function plotColorHex(
   if (isDimmed) {
     return isDark ? 0x111827 : 0xcbd5e1;
   }
-  if (customColor && /^#[0-9a-fA-F]{6}$/.test(customColor)) {
+  if (status === 'available' && customColor && /^#[0-9a-fA-F]{6}$/.test(customColor)) {
     _tint.set(customColor);
     if (isSelected) _tint.offsetHSL(0, 0.04, 0.12);
     else if (isHovered) _tint.offsetHSL(0, 0.02, 0.06);
@@ -294,6 +296,7 @@ export function Masterplan3D({
   selectedPlotId,
   statusFilter,
   colorFilter = null,
+  colorLegend,
   showOverlay,
   theme,
   viewMode,
@@ -310,6 +313,7 @@ export function Masterplan3D({
   const selectedRef = useRef(selectedPlotId);
   const filterRef = useRef(statusFilter);
   const colorFilterRef = useRef(colorFilter);
+  const colorLegendRef = useRef(colorLegend);
   const overlayRef = useRef(showOverlay);
   const themeRef = useRef(theme);
   const viewModeRef = useRef(viewMode);
@@ -321,6 +325,7 @@ export function Masterplan3D({
   selectedRef.current = selectedPlotId;
   filterRef.current = statusFilter;
   colorFilterRef.current = colorFilter;
+  colorLegendRef.current = colorLegend;
   overlayRef.current = showOverlay;
   themeRef.current = theme;
   viewModeRef.current = viewMode;
@@ -869,6 +874,7 @@ export function Masterplan3D({
       const hov = hoveredIdRef.current;
       const flt = filterRef.current;
       const clrFlt = colorFilterRef.current ? colorFilterRef.current.toLowerCase() : null;
+      const legend = colorLegendRef.current;
       const ov = overlayRef.current;
       const isDark = themeRef.current === 'dark';
 
@@ -878,11 +884,12 @@ export function Masterplan3D({
         entry.plot = latest;
         const isSelected = sel === latest.id;
         const isHovered = hov === latest.id;
+        const effectiveColor = getEffectivePlotColor(latest, legend) ?? undefined;
         const statusMiss = flt !== 'all' && latest.status !== flt;
-        const colorMiss = clrFlt !== null && (latest.color?.toLowerCase() ?? '') !== clrFlt;
+        const colorMiss = clrFlt !== null && effectiveColor !== clrFlt;
         const isDimmed = statusMiss || colorMiss;
 
-        const hex = plotColorHex(latest.status, latest.color, ov, isDark, isSelected, isHovered, isDimmed);
+        const hex = plotColorHex(latest.status, effectiveColor, ov, isDark, isSelected, isHovered, isDimmed);
         entry.mat.color.setHex(hex);
         entry.mat.emissive.setHex(isSelected ? hex : isHovered ? hex : 0x000000);
         entry.mat.emissiveIntensity = isSelected ? 0.3 : isHovered ? 0.14 : 0;
@@ -903,9 +910,10 @@ export function Masterplan3D({
 
       if (selectedEntry) {
         beaconRing.visible = true;
+        const selEffColor = getEffectivePlotColor(selectedEntry.plot, legend) ?? undefined;
         const hex = plotColorHex(
           selectedEntry.plot.status,
-          selectedEntry.plot.color,
+          selEffColor,
           ov,
           isDark,
           true,
@@ -1264,7 +1272,7 @@ export function Masterplan3D({
 
   useEffect(() => {
     sceneSyncRef.current?.syncPlots();
-  }, [plots, selectedPlotId, statusFilter, colorFilter, showOverlay]);
+  }, [plots, selectedPlotId, statusFilter, colorFilter, colorLegend, showOverlay]);
 
   useEffect(() => {
     sceneSyncRef.current?.syncTheme();
@@ -1278,6 +1286,7 @@ export function Masterplan3D({
           selectedPlotId={selectedPlotId}
           statusFilter={statusFilter}
           colorFilter={colorFilter}
+          colorLegend={colorLegend}
           showOverlay={showOverlay}
           theme={theme}
           onSelectPlot={onSelectPlot}

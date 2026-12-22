@@ -7,12 +7,14 @@ import {
   SITE_BOUNDARY,
 } from '../data/cadData';
 import { MapTheme, MergedPlot, PlotStatus, Point2D } from '../types';
+import { getEffectivePlotColor } from '../utils/plotColors';
 
 interface MasterplanSVGProps {
   plots: MergedPlot[];
   selectedPlotId: string | null;
   statusFilter: PlotStatus | 'all';
   colorFilter?: string | null;
+  colorLegend?: Record<string, string>;
   showOverlay: boolean;
   theme: MapTheme;
   onSelectPlot: (plot: MergedPlot) => void;
@@ -28,6 +30,7 @@ export function MasterplanSVG({
   selectedPlotId,
   statusFilter,
   colorFilter = null,
+  colorLegend,
   showOverlay,
   theme,
   onSelectPlot,
@@ -51,8 +54,9 @@ export function MasterplanSVG({
     if (isDimmed) {
       return isDark ? '#111827' : '#cbd5e1';
     }
-    if (plot.color && /^#[0-9a-fA-F]{6}$/.test(plot.color)) {
-      return plot.color;
+    const effectiveColor = getEffectivePlotColor(plot, colorLegend);
+    if (effectiveColor) {
+      return effectiveColor;
     }
     const base =
       plot.status === 'available'
@@ -239,8 +243,8 @@ export function MasterplanSVG({
         {/* All 54 Plots */}
         {plots.map((plot) => {
           const isSelected = selectedPlotId === plot.id;
-          const colorMiss =
-            colorFilter !== null && (plot.color?.toLowerCase() ?? '') !== colorFilter.toLowerCase();
+          const effColor = getEffectivePlotColor(plot, colorLegend);
+          const colorMiss = colorFilter !== null && effColor !== colorFilter.toLowerCase();
           const isDimmed = (statusFilter !== 'all' && plot.status !== statusFilter) || colorMiss;
           return (
             <g

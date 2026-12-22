@@ -1,3 +1,5 @@
+import { PlotStatus } from '../types';
+
 export interface StandardPlotColor {
   id: string;
   labelEn: string;
@@ -37,6 +39,39 @@ export function normalizeColorHex(value?: string | null): string | null {
   return /^#[0-9a-f]{6}$/.test(trimmed) ? trimmed : null;
 }
 
+export function hasColorMeaning(
+  hex?: string | null,
+  colorLegend?: Record<string, string>
+): boolean {
+  const norm = normalizeColorHex(hex);
+  if (!norm || !colorLegend) return false;
+  const label = colorLegend[norm];
+  return typeof label === 'string' && label.trim().length > 0;
+}
+
+export function getConfiguredPlotColors(
+  colorLegend?: Record<string, string>
+): StandardPlotColor[] {
+  if (!colorLegend) return [];
+  return STANDARD_PLOT_COLORS.filter((c) => hasColorMeaning(c.hex, colorLegend));
+}
+
+/**
+ * Returns the plot's custom hex color ONLY when:
+ *  - status is 'available' (Booked / Sold always override custom color)
+ *  - the color has a non-empty meaning configured in colorLegend
+ */
+export function getEffectivePlotColor(
+  plot: { status: PlotStatus; color?: string },
+  colorLegend?: Record<string, string>
+): string | null {
+  if (plot.status === 'booked' || plot.status === 'sold') return null;
+  const norm = normalizeColorHex(plot.color);
+  if (!norm) return null;
+  if (!hasColorMeaning(norm, colorLegend)) return null;
+  return norm;
+}
+
 export function getPlotColorName(hex: string, lang: 'en' | 'mr'): string {
   const match = STANDARD_PLOT_COLORS.find((c) => c.hex.toLowerCase() === hex.toLowerCase());
   if (!match) return hex;
@@ -58,11 +93,14 @@ export function getPlotColorMeaning(
   return getPlotColorName(hex, lang);
 }
 
-export function getUsedPlotColors(plots: { color?: string }[]): string[] {
+export function getUsedPlotColors(
+  plots: { status: PlotStatus; color?: string }[],
+  colorLegend?: Record<string, string>
+): string[] {
   const seen = new Set<string>();
   for (const p of plots) {
-    const norm = normalizeColorHex(p.color);
-    if (norm) seen.add(norm);
+    const eff = getEffectivePlotColor(p, colorLegend);
+    if (eff) seen.add(eff);
   }
   const ordered: string[] = [];
   for (const swatch of STANDARD_PLOT_COLORS) {

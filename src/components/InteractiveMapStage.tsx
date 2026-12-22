@@ -4,7 +4,7 @@ import { CameraHandle, Masterplan3D } from './Masterplan3D';
 import { InfoDrawerTab, MapTheme, MergedPlot, PlotStatus } from '../types';
 import { useApp } from '../context/AppContext';
 import { getT } from '../data/translations';
-import { getPlotColorMeaning, getUsedPlotColors, normalizeColorHex } from '../utils/plotColors';
+import { getEffectivePlotColor, getPlotColorMeaning, getUsedPlotColors } from '../utils/plotColors';
 
 interface InteractiveMapStageProps {
   selectedPlotId: string | null;
@@ -35,11 +35,11 @@ export function InteractiveMapStage({
   const internalCamRef = useRef<CameraHandle | null>(null);
 
   const colorLegendItems = useMemo(() => {
-    const used = getUsedPlotColors(plots);
+    const used = getUsedPlotColors(plots, settings.colorLegend);
     return used.map((hex) => ({
       hex,
       label: getPlotColorMeaning(hex, lang, settings.colorLegend),
-      count: plots.filter((p) => normalizeColorHex(p.color) === hex).length,
+      count: plots.filter((p) => getEffectivePlotColor(p, settings.colorLegend) === hex).length,
     }));
   }, [plots, lang, settings.colorLegend]);
 
@@ -84,6 +84,7 @@ export function InteractiveMapStage({
         selectedPlotId={selectedPlotId}
         statusFilter={statusFilter}
         colorFilter={colorFilter}
+        colorLegend={settings.colorLegend}
         showOverlay={showOverlay}
         theme={theme}
         viewMode={viewMode}

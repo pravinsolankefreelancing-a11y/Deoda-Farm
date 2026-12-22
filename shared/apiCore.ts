@@ -309,7 +309,7 @@ async function syncInquiryToGhl(
   const firstName = nameParts[0] || record.name;
   const lastName = nameParts.length > 1 ? nameParts.slice(1).join(' ') : undefined;
   const plotTag = `plot-${record.plotNumber.toLowerCase().replace(/[^a-z0-9\-]/g, '')}`;
-  const tags = Array.from(new Set([...ghl.defaultTags, plotTag].filter(Boolean)));
+  const tags = Array.from(new Set([...ghl.defaultTags, 'hot', plotTag].filter(Boolean)));
 
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 7000);
@@ -347,23 +347,35 @@ async function syncInquiryToGhl(
     if (contactId) {
       const noteLines = [
         `Inquiry from ${projectName}${surveyNumber ? ` (${surveyNumber})` : ''}`,
+        `Lead Status: Hot`,
         `Plot: ${record.plotNumber}`,
         `Language: ${record.language === 'mr' ? 'Marathi' : 'English'}`,
       ];
       if (record.preferredDate) noteLines.push(`Preferred Visit Date: ${record.preferredDate}`);
       if (record.message) noteLines.push(`Buyer Note: ${record.message}`);
 
-      await fetch(`${ghl.baseUrl}/contacts/${encodeURIComponent(contactId)}/notes`, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${ghl.apiKey}`,
-          Version: '2021-07-28',
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
-        },
-        body: JSON.stringify({ body: noteLines.join('\n') }),
-        signal: controller.signal,
-      }).catch(() => undefined);
+      const ghlHeaders = {
+        Authorization: `Bearer ${ghl.apiKey}`,
+        Version: '2021-07-28',
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      };
+
+      // Explicitly append 'hot' tag so existing matched contacts are always marked hot too.
+      await Promise.allSettled([
+        fetch(`${ghl.baseUrl}/contacts/${encodeURIComponent(contactId)}/tags`, {
+          method: 'POST',
+          headers: ghlHeaders,
+          body: JSON.stringify({ tags: ['hot', plotTag] }),
+          signal: controller.signal,
+        }),
+        fetch(`${ghl.baseUrl}/contacts/${encodeURIComponent(contactId)}/notes`, {
+          method: 'POST',
+          headers: ghlHeaders,
+          body: JSON.stringify({ body: noteLines.join('\n') }),
+          signal: controller.signal,
+        }),
+      ]);
     }
 
     return { status: 'synced', contactId };

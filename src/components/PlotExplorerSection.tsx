@@ -18,9 +18,9 @@ import {
 } from '../utils/formatters';
 import { PROJECT_META } from '../data/cadData';
 import {
+  getEffectivePlotColor,
   getPlotColorMeaning,
   getUsedPlotColors,
-  normalizeColorHex,
 } from '../utils/plotColors';
 
 export type ExplorerQuickFilter = 'all' | 'available' | 'corner' | 'large' | 'east-north';
@@ -66,10 +66,10 @@ export function PlotExplorerSection({
   const activeSurvey = settings.surveyNumber?.trim() || PROJECT_META.surveyNumber;
 
   const colorOptions = useMemo(() => {
-    return getUsedPlotColors(plots).map((hex) => ({
+    return getUsedPlotColors(plots, settings.colorLegend).map((hex) => ({
       hex,
       label: getPlotColorMeaning(hex, lang, settings.colorLegend),
-      count: plots.filter((p) => normalizeColorHex(p.color) === hex).length,
+      count: plots.filter((p) => getEffectivePlotColor(p, settings.colorLegend) === hex).length,
     }));
   }, [plots, lang, settings.colorLegend]);
 
@@ -85,12 +85,13 @@ export function PlotExplorerSection({
       ) {
         return false;
       }
-      if (colorFilter !== null && normalizeColorHex(p.color) !== colorFilter) {
+      const effColor = getEffectivePlotColor(p, settings.colorLegend);
+      if (colorFilter !== null && effColor !== colorFilter) {
         return false;
       }
       if (!q) return true;
-      const colorText = p.color
-        ? getPlotColorMeaning(p.color, lang, settings.colorLegend).toLowerCase()
+      const colorText = effColor
+        ? getPlotColorMeaning(effColor, lang, settings.colorLegend).toLowerCase()
         : '';
       return (
         p.plotNumber.toLowerCase().includes(q) ||
@@ -327,6 +328,7 @@ export function PlotExplorerSection({
               <div className={`grid grid-cols-1 sm:grid-cols-2 ${showPrices ? 'xl:grid-cols-3' : 'lg:grid-cols-3 xl:grid-cols-4'} gap-3`}>
                 {visibleCards.map((plot) => {
                   const isEstimatorActive = showPrices && estimatorPlot?.id === plot.id;
+                  const effColor = getEffectivePlotColor(plot, settings.colorLegend);
                   return (
                     <div
                       key={plot.id}
@@ -349,10 +351,10 @@ export function PlotExplorerSection({
                       <div className="space-y-1.5">
                         <div className="flex items-baseline justify-between gap-2">
                           <span className="inline-flex items-center gap-2 font-display text-base font-bold text-white">
-                            {plot.color && (
+                            {effColor && (
                               <span
                                 className="w-2.5 h-2.5 rounded-sm shrink-0"
-                                style={{ backgroundColor: plot.color }}
+                                style={{ backgroundColor: effColor }}
                                 aria-hidden="true"
                               />
                             )}
@@ -370,15 +372,15 @@ export function PlotExplorerSection({
                         <p className="text-[11px] font-mono-num text-slate-500">
                           {plot.dimensionsLabel} · {plot.frontRoadM}m {plot.isCorner ? `· ${t.plotModal.cornerBadge}` : ''}
                         </p>
-                        {plot.color && (
+                        {effColor && (
                           <p className="text-[11px] text-slate-300 flex items-center gap-1.5 truncate">
                             <span
                               className="w-2 h-2 rounded-sm shrink-0"
-                              style={{ backgroundColor: plot.color }}
+                              style={{ backgroundColor: effColor }}
                               aria-hidden="true"
                             />
                             <span className="truncate">
-                              {getPlotColorMeaning(plot.color, lang, settings.colorLegend)}
+                              {getPlotColorMeaning(effColor, lang, settings.colorLegend)}
                             </span>
                           </p>
                         )}

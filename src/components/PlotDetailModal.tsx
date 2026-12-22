@@ -18,7 +18,7 @@ import {
   formatINR,
   formatNumber,
 } from '../utils/formatters';
-import { getPlotColorMeaning } from '../utils/plotColors';
+import { getEffectivePlotColor, getPlotColorMeaning } from '../utils/plotColors';
 
 interface PlotDetailModalProps {
   plot: MergedPlot;
@@ -31,6 +31,7 @@ export function PlotDetailModal({ plot, onClose }: PlotDetailModalProps) {
 
   const [formOpen, setFormOpen] = useState(true);
   const showPrices = settings.showPrices !== false;
+  const effectiveColor = getEffectivePlotColor(plot, settings.colorLegend);
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
@@ -119,14 +120,14 @@ export function PlotDetailModal({ plot, onClose }: PlotDetailModalProps) {
               >
                 {t.status[plot.status]}
               </span>
-              {plot.color && (
+              {effectiveColor && (
                 <span className="inline-flex items-center gap-1.5 text-xs text-slate-300">
                   <span
                     className="w-2.5 h-2.5 rounded-sm shrink-0"
-                    style={{ backgroundColor: plot.color }}
+                    style={{ backgroundColor: effectiveColor }}
                     aria-hidden="true"
                   />
-                  <span>{getPlotColorMeaning(plot.color, lang, settings.colorLegend)}</span>
+                  <span>{getPlotColorMeaning(effectiveColor, lang, settings.colorLegend)}</span>
                 </span>
               )}
             </div>
@@ -177,8 +178,8 @@ export function PlotDetailModal({ plot, onClose }: PlotDetailModalProps) {
                   width={boxW}
                   height={boxH}
                   fill={
-                    plot.color
-                      ? `${plot.color}33`
+                    effectiveColor
+                      ? `${effectiveColor}33`
                       : plot.status === 'available'
                         ? 'rgba(16,185,129,0.18)'
                         : plot.status === 'booked'
@@ -186,8 +187,8 @@ export function PlotDetailModal({ plot, onClose }: PlotDetailModalProps) {
                           : 'rgba(244,63,94,0.18)'
                   }
                   stroke={
-                    plot.color
-                      ? plot.color
+                    effectiveColor
+                      ? effectiveColor
                       : plot.status === 'available'
                         ? '#10b981'
                         : plot.status === 'booked'

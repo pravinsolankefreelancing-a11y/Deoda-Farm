@@ -18,6 +18,7 @@ import { getT } from '../data/translations';
 import { MapTheme, PlotStatus, UserRole } from '../types';
 import { formatNumber } from '../utils/formatters';
 import {
+  getConfiguredPlotColors,
   getPlotColorMeaning,
   normalizeColorHex,
   STANDARD_PLOT_COLORS,
@@ -156,6 +157,11 @@ export function AdminPortalModal({
     setShowPrices(settings.showPrices !== false);
     setLegendDraft(settings.colorLegend ?? {});
   }, [settings]);
+
+  const configuredColors = useMemo(
+    () => getConfiguredPlotColors(settings.colorLegend),
+    [settings.colorLegend]
+  );
 
   const filteredPlots = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -682,7 +688,7 @@ export function AdminPortalModal({
                   >
                     <option value="all">{t.admin.filterAllColors}</option>
                     <option value="none">{t.admin.defaultColor}</option>
-                    {STANDARD_PLOT_COLORS.map((sw) => {
+                    {configuredColors.map((sw) => {
                       const hex = sw.hex.toLowerCase();
                       const count = plots.filter((p) => normalizeColorHex(p.color) === hex).length;
                       const label = getPlotColorMeaning(hex, lang, settings.colorLegend);
@@ -825,49 +831,67 @@ export function AdminPortalModal({
                               </div>
                             </td>
                             <td className="px-4 py-2.5">
-                              <div className="flex items-center gap-1">
-                                {STANDARD_PLOT_COLORS.map((swatch) => {
-                                  const isSelected = p.color?.toLowerCase() === swatch.hex.toLowerCase();
-                                  return (
+                              {configuredColors.length === 0 ? (
+                                <button
+                                  type="button"
+                                  onClick={() => setShowLegendEditor(true)}
+                                  className="text-[11px] text-slate-400 hover:text-emerald-400 underline underline-offset-2 cursor-pointer"
+                                >
+                                  {t.admin.noColorMeaningsHint}
+                                </button>
+                              ) : (
+                                <div className="flex items-center gap-1">
+                                  {configuredColors.map((swatch) => {
+                                    const isSelected = p.color?.toLowerCase() === swatch.hex.toLowerCase();
+                                    return (
+                                      <button
+                                        key={swatch.hex}
+                                        type="button"
+                                        disabled={isSaving}
+                                        title={getPlotColorMeaning(swatch.hex, lang, settings.colorLegend)}
+                                        aria-label={`${p.plotNumber} ${getPlotColorMeaning(swatch.hex, lang, settings.colorLegend)}`}
+                                        onClick={() =>
+                                          handleColorChange(
+                                            p.id,
+                                            p.status,
+                                            p.ratePerSqFt,
+                                            p.notes,
+                                            isSelected ? null : swatch.hex
+                                          )
+                                        }
+                                        style={{ backgroundColor: swatch.hex }}
+                                        className={`w-4 h-4 rounded-sm transition-transform cursor-pointer disabled:opacity-50 ${
+                                          isSelected
+                                            ? 'ring-2 ring-white ring-offset-1 ring-offset-[#080f1e] scale-110'
+                                            : 'opacity-75 hover:opacity-100 hover:scale-110'
+                                        }`}
+                                      />
+                                    );
+                                  })}
+                                  {p.color && (
                                     <button
-                                      key={swatch.hex}
                                       type="button"
                                       disabled={isSaving}
-                                      title={getPlotColorMeaning(swatch.hex, lang, settings.colorLegend)}
-                                      aria-label={`${p.plotNumber} ${getPlotColorMeaning(swatch.hex, lang, settings.colorLegend)}`}
+                                      title={t.admin.defaultColor}
+                                      aria-label={t.admin.defaultColor}
                                       onClick={() =>
-                                        handleColorChange(
-                                          p.id,
-                                          p.status,
-                                          p.ratePerSqFt,
-                                          p.notes,
-                                          isSelected ? null : swatch.hex
-                                        )
+                                        handleColorChange(p.id, p.status, p.ratePerSqFt, p.notes, null)
                                       }
-                                      style={{ backgroundColor: swatch.hex }}
-                                      className={`w-4 h-4 rounded-sm transition-transform cursor-pointer disabled:opacity-50 ${
-                                        isSelected
-                                          ? 'ring-2 ring-white ring-offset-1 ring-offset-[#080f1e] scale-110'
-                                          : 'opacity-75 hover:opacity-100 hover:scale-110'
-                                      }`}
-                                    />
-                                  );
-                                })}
-                                {p.color && (
-                                  <button
-                                    type="button"
-                                    disabled={isSaving}
-                                    title={t.admin.defaultColor}
-                                    aria-label={t.admin.defaultColor}
-                                    onClick={() =>
-                                      handleColorChange(p.id, p.status, p.ratePerSqFt, p.notes, null)
-                                    }
-                                    className="w-4 h-4 ml-0.5 rounded-sm border border-slate-700 text-slate-400 hover:text-white hover:border-slate-500 flex items-center justify-center cursor-pointer"
-                                  >
-                                    <X className="w-2.5 h-2.5" />
-                                  </button>
-                                )}
-                              </div>
+                                      className="w-4 h-4 ml-0.5 rounded-sm border border-slate-700 text-slate-400 hover:text-white hover:border-slate-500 flex items-center justify-center cursor-pointer"
+                                    >
+                                      <X className="w-2.5 h-2.5" />
+                                    </button>
+                                  )}
+                                  {p.color && (p.status === 'booked' || p.status === 'sold') && (
+                                    <span
+                                      className="ml-1 text-[10px] text-slate-500"
+                                      title={t.admin.colorOverriddenHint}
+                                    >
+                                      ({t.status[p.status]})
+                                    </span>
+                                  )}
+                                </div>
+                              )}
                             </td>
                             <td className="px-4 py-2.5 text-right text-emerald-400">
                               {isSaved ? (

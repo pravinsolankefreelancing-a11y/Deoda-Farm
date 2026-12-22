@@ -26,9 +26,9 @@ import {
   isSafeAssetOrHttpUrl,
 } from '../utils/formatters';
 import {
+  getEffectivePlotColor,
   getPlotColorMeaning,
   getUsedPlotColors,
-  normalizeColorHex,
 } from '../utils/plotColors';
 
 interface InfoDrawerModalProps {
@@ -55,7 +55,7 @@ export function InfoDrawerModal({
   const [scheduleColor, setScheduleColor] = useState<string>('all');
 
   const colorOptions = useMemo(() => {
-    return getUsedPlotColors(plots).map((hex) => ({
+    return getUsedPlotColors(plots, settings.colorLegend).map((hex) => ({
       hex,
       label: getPlotColorMeaning(hex, lang, settings.colorLegend),
     }));
@@ -70,10 +70,11 @@ export function InfoDrawerModal({
     const q = scheduleSearch.trim().toLowerCase();
     return plots.filter((p) => {
       if (scheduleStatus !== 'all' && p.status !== scheduleStatus) return false;
-      if (scheduleColor !== 'all' && normalizeColorHex(p.color) !== scheduleColor) return false;
+      const effColor = getEffectivePlotColor(p, settings.colorLegend);
+      if (scheduleColor !== 'all' && effColor !== scheduleColor) return false;
       if (!q) return true;
-      const colorText = p.color
-        ? getPlotColorMeaning(p.color, lang, settings.colorLegend).toLowerCase()
+      const colorText = effColor
+        ? getPlotColorMeaning(effColor, lang, settings.colorLegend).toLowerCase()
         : '';
       return (
         p.plotNumber.toLowerCase().includes(q) ||
@@ -375,7 +376,9 @@ export function InfoDrawerModal({
                         </td>
                       </tr>
                     ) : (
-                      filteredPlots.map((p) => (
+                      filteredPlots.map((p) => {
+                        const effColor = getEffectivePlotColor(p, settings.colorLegend);
+                        return (
                         <tr
                           key={p.id}
                           onClick={() => {
@@ -386,19 +389,19 @@ export function InfoDrawerModal({
                         >
                           <td className="px-4 py-2.5 font-mono-num font-bold text-white">
                             <span className="inline-flex items-center gap-2">
-                              {p.color && (
+                              {effColor && (
                                 <span
                                   className="w-2.5 h-2.5 rounded-sm shrink-0"
-                                  style={{ backgroundColor: p.color }}
-                                  title={getPlotColorMeaning(p.color, lang, settings.colorLegend)}
-                                  aria-label={getPlotColorMeaning(p.color, lang, settings.colorLegend)}
+                                  style={{ backgroundColor: effColor }}
+                                  title={getPlotColorMeaning(effColor, lang, settings.colorLegend)}
+                                  aria-label={getPlotColorMeaning(effColor, lang, settings.colorLegend)}
                                 />
                               )}
                               <span>{p.plotNumber}</span>
                             </span>
-                            {p.color && settings.colorLegend?.[normalizeColorHex(p.color) ?? ''] && (
+                            {effColor && (
                               <span className="ml-2 text-[10px] font-normal text-slate-400">
-                                {getPlotColorMeaning(p.color, lang, settings.colorLegend)}
+                                {getPlotColorMeaning(effColor, lang, settings.colorLegend)}
                               </span>
                             )}
                             {p.isCorner && (
@@ -435,7 +438,8 @@ export function InfoDrawerModal({
                             </td>
                           )}
                         </tr>
-                      ))
+                        );
+                      })
                     )}
                   </tbody>
                 </table>

@@ -339,6 +339,8 @@ export const TRANSLATIONS = {
       colorLegendPlaceholder: 'Meaning (optional)',
       saveColorLegend: 'Save Color Meanings',
       filterAllColors: 'All Colors',
+      colorOverriddenHint: 'Status overrides on site',
+      noColorMeaningsHint: 'Add meanings first',
     },
     footer: {
       tagline: 'Sanctioned residential plotted layout at Village Etkheda, Paithan Road, Aurangabad.',
@@ -701,6 +703,8 @@ export const TRANSLATIONS = {
       colorLegendPlaceholder: 'अर्थ (ऐच्छिक)',
       saveColorLegend: 'रंगांचे अर्थ जतन करा',
       filterAllColors: 'सर्व रंग',
+      colorOverriddenHint: 'स्थितीचा रंग लागू',
+      noColorMeaningsHint: 'आधी अर्थ जोडा',
     },
     footer: {
       tagline: 'गाव इटखेडा, पैठण रोड, औरंगाबाद येथील मंजूर निवासी भूखंड प्रकल्प.',
