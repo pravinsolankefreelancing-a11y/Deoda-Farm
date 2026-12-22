@@ -19,6 +19,7 @@ export interface CameraHandle {
   resetNorth: () => void;
   resetAll: () => void;
   setViewMode: (mode: '3d' | '2d') => void;
+  setAutoRotate: (enabled: boolean) => void;
   flyToPlot: (plot: MergedPlot) => void;
 }
 
@@ -196,6 +197,7 @@ function createGrassTexture(isDark: boolean): THREE.CanvasTexture {
 
 function plotColorHex(
   status: PlotStatus,
+  customColor: string | undefined,
   showOverlay: boolean,
   isDark: boolean,
   isSelected: boolean,
@@ -210,6 +212,13 @@ function plotColorHex(
   if (isDimmed) {
     return isDark ? 0x111827 : 0xcbd5e1;
   }
+  if (customColor && /^#[0-9a-fA-F]{6}$/.test(customColor)) {
+    _tint.set(customColor);
+    if (isSelected) _tint.offsetHSL(0, 0.04, 0.12);
+    else if (isHovered) _tint.offsetHSL(0, 0.02, 0.06);
+    else if (isDark) _tint.offsetHSL(0, 0, -0.06);
+    return _tint.getHex();
+  }
   if (status === 'available') {
     if (isSelected) return 0x34d399;
     if (isHovered) return 0x10b981;
@@ -223,6 +232,55 @@ function plotColorHex(
   if (isSelected) return 0xfb7185;
   if (isHovered) return 0xf43f5e;
   return isDark ? 0xbe123c : 0xe11d48;
+}
+
+/**
+ * Composite low-poly architectural scale-model car (chassis + cabin + 4 wheels + lights)
+ * with bottom-center pivot so it rests flush on the road deck.
+ */
+function createScaleModelCar(
+  bodyColor: number,
+  trackGeo: <T extends THREE.BufferGeometry>(g: T) => T,
+  trackMat: <T extends THREE.Material>(m: T) => T
+): THREE.Group {
+  const car = new THREE.Group();
+  const bodyMat = trackMat(new THREE.MeshStandardMaterial({ color: bodyColor, roughness: 0.35, metalness: 0.55 }));
+  const glassMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.15, metalness: 0.85 }));
+  const wheelMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.9, metalness: 0.05 }));
+  const headMat = trackMat(new THREE.MeshBasicMaterial({ color: 0xfef3c7 }));
+  const tailMat = trackMat(new THREE.MeshBasicMaterial({ color: 0xf43f5e }));
+
+  const chassis = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(4.4, 0.72, 2.0)), bodyMat);
+  chassis.position.y = 0.65;
+  car.add(chassis);
+
+  const cabin = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.35, 0.62, 1.72)), glassMat);
+  cabin.position.set(-0.2, 1.24, 0);
+  car.add(cabin);
+
+  const wheelGeo = trackGeo(new THREE.CylinderGeometry(0.38, 0.38, 0.28, 10));
+  wheelGeo.rotateX(Math.PI / 2);
+  [
+    [-1.3, 0.38, 0.98],
+    [1.3, 0.38, 0.98],
+    [-1.3, 0.38, -0.98],
+    [1.3, 0.38, -0.98],
+  ].forEach(([wx, wy, wz]) => {
+    const w = new THREE.Mesh(wheelGeo, wheelMat);
+    w.position.set(wx, wy, wz);
+    car.add(w);
+  });
+
+  const lightGeo = trackGeo(new THREE.BoxGeometry(0.12, 0.2, 0.42));
+  [-0.62, 0.62].forEach((lz) => {
+    const hl = new THREE.Mesh(lightGeo, headMat);
+    hl.position.set(2.22, 0.68, lz);
+    car.add(hl);
+    const tl = new THREE.Mesh(lightGeo, tailMat);
+    tl.position.set(-2.22, 0.68, lz);
+    car.add(tl);
+  });
+  return car;
 }
 
 const DEFAULT_TARGET = new THREE.Vector3(SITE_BOUNDS.centerX, 0, SITE_BOUNDS.centerZ);
@@ -339,7 +397,15 @@ export function Masterplan3D({
     controls.minDistance = 42;
     controls.maxDistance = 430;
     controls.screenSpacePanning = false;
+    controls.autoRotate = false;
+    controls.autoRotateSpeed = 0.65;
     controls.update();
+
+    const prefersReducedMotion =
+      typeof window !== 'undefined' &&
+      window.matchMedia &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const animateAmbient = !isSoftwareGl && !prefersReducedMotion;
 
     // Lighting rig (warm key + cool hemisphere + subtle rim)
     const hemiLight = new THREE.HemisphereLight(0xb9d0f2, 0x162033, 0.95);
@@ -551,6 +617,51 @@ export function Masterplan3D({
     trackRing.position.set(56.4, 0.62, 139.0);
     scene.add(trackRing);
 
+    // Subtle Animated Park Plaza Pulse Ring
+    const parkPulseMat = trackMat(
+      new THREE.MeshBasicMaterial({
+        color: 0x34d399,
+        transparent: true,
+        opacity: 0.35,
+        depthWrite: false,
+      })
+    );
+    const parkPulseRing = new THREE.Mesh(trackGeo(new THREE.RingGeometry(9.2, 9.75, 40)), parkPulseMat);
+    parkPulseRing.rotation.x = -Math.PI / 2;
+    parkPulseRing.position.set(56.4, 0.64, 139.0);
+    scene.add(parkPulseRing);
+
+    // Animated Selection Beacon Ring (tracks currently selected plot)
+    const beaconMat = trackMat(
+      new THREE.MeshBasicMaterial({
+        color: 0x34d399,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      })
+    );
+    const beaconRing = new THREE.Mesh(trackGeo(new THREE.RingGeometry(4.8, 5.7, 36)), beaconMat);
+    beaconRing.rotation.x = -Math.PI / 2;
+    beaconRing.position.set(0, 1.8, 0);
+    beaconRing.visible = false;
+    scene.add(beaconRing);
+
+    // Stylized Scale-Model Vehicles cruising along 36.00m D.P. Road
+    const dpRoadSlope = -54 / 97.4;
+    const dpRoadAngle = Math.atan2(dpRoadSlope, 1);
+    const vehicleSpecs = [
+      { color: 0xe2e8f0, phase: 0.08, speed: 0.048, laneOffset: 11.5, dir: 1 },
+      { color: 0x38bdf8, phase: 0.56, speed: 0.042, laneOffset: 11.5, dir: 1 },
+      { color: 0xfbbf24, phase: 0.28, speed: 0.052, laneOffset: 22.5, dir: -1 },
+    ];
+    const vehicles = vehicleSpecs.map((spec) => {
+      const car = createScaleModelCar(spec.color, trackGeo, trackMat);
+      car.rotation.y = spec.dir === 1 ? -dpRoadAngle : Math.PI - dpRoadAngle;
+      scene.add(car);
+      return { car, ...spec };
+    });
+
     // Pergola Pavilion inside Open Space (composite multi-part structure)
     const pergola = new THREE.Group();
     pergola.position.set(56.4, 0.56, 139.0);
@@ -612,9 +723,11 @@ export function Masterplan3D({
     const crowns = new THREE.InstancedMesh(crownGeo, crownMat, treePositions.length);
     crowns.castShadow = !isSoftwareGl;
     trunks.castShadow = !isSoftwareGl;
+    const treeScales: number[] = [];
 
     treePositions.forEach(([tx, ty, tz], i) => {
       const scale = 0.85 + ((i * 29) % 30) / 100;
+      treeScales.push(scale);
       _dummy.position.set(tx, ty + 1.2 * scale, tz);
       _dummy.scale.set(scale, scale, scale);
       _dummy.rotation.set(0, i * 1.1, 0);
@@ -630,6 +743,7 @@ export function Masterplan3D({
     });
     trunks.computeBoundingSphere();
     crowns.computeBoundingSphere();
+    crowns.frustumCulled = false;
     if (crowns.instanceColor) crowns.instanceColor.needsUpdate = true;
     scene.add(trunks);
     scene.add(crowns);
@@ -644,6 +758,9 @@ export function Masterplan3D({
       label: THREE.Mesh;
       labelMat: THREE.MeshBasicMaterial;
       labelTex: THREE.CanvasTexture;
+      currentY: number;
+      targetY: number;
+      introDelay: number;
     }[] = [];
 
     const clickableMeshes: THREE.Mesh[] = [];
@@ -663,13 +780,14 @@ export function Masterplan3D({
 
       const mat = trackMat(
         new THREE.MeshStandardMaterial({
-          color: plotColorHex(plot.status, overlayRef.current, true, false, false, false),
-          roughness: 0.56,
+          color: plotColorHex(plot.status, plot.color, overlayRef.current, true, false, false, false),
+          roughness: 0.54,
           metalness: 0.08,
         })
       );
       const mesh = new THREE.Mesh(geo, mat);
-      mesh.position.y = 0.08;
+      const initialY = animateAmbient ? -1.4 : 0.08;
+      mesh.position.y = initialY;
       mesh.castShadow = !isSoftwareGl;
       mesh.receiveShadow = true;
       mesh.userData.plotId = plot.id;
@@ -680,7 +798,7 @@ export function Masterplan3D({
       const edgesGeo = trackGeo(new THREE.EdgesGeometry(geo, 30));
       const edgeMat = trackMat(new THREE.LineBasicMaterial({ color: 0x020617, transparent: true, opacity: 0.85 }));
       const edge = new THREE.LineSegments(edgesGeo, edgeMat);
-      edge.position.y = 0.09;
+      edge.position.y = initialY + 0.01;
       scene.add(edge);
 
       const labelTex = trackTex(createPlotLabelTexture(plot.plotNumber, plot.plotType === 'large', true));
@@ -697,24 +815,44 @@ export function Masterplan3D({
       const labelSize = plot.plotType === 'large' ? 11.5 : 7.8;
       const label = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(labelSize, labelSize)), labelMat);
       label.rotation.x = -Math.PI / 2;
-      label.position.set(plot.center.x, (plot.plotType === 'large' ? 1.75 : 1.4) + 0.06, plot.center.z);
+      label.position.set(plot.center.x, initialY + (plot.plotType === 'large' ? 1.72 : 1.37), plot.center.z);
       scene.add(label);
 
-      plotEntries.push({ plot, mesh, mat, edge, edgeMat, label, labelMat, labelTex });
+      const distFromPark = Math.hypot(plot.center.x - 56.4, plot.center.z - 139.0);
+      const introDelay = Math.min(0.85, distFromPark * 0.0055);
+      plotEntries.push({
+        plot,
+        mesh,
+        mat,
+        edge,
+        edgeMat,
+        label,
+        labelMat,
+        labelTex,
+        currentY: initialY,
+        targetY: 0.08,
+        introDelay,
+      });
     });
 
-    // Camera transition state & on-demand render scheduler
+    // Camera transition state & animation scheduler
     let frameId = 0;
+    let disposed = false;
     let renderBusy = false;
     let renderDirty = false;
     let transitionActive = false;
+    let autoRotateActive = false;
     const goalPos = new THREE.Vector3();
     const goalTarget = new THREE.Vector3();
-    let lastTime = performance.now();
+    const startTime = performance.now();
+    let lastTime = startTime;
+    let lastTelemetryTime = 0;
 
-    const emitTelemetry = () => {
+    const emitTelemetry = (force = false) => {
+      const now = performance.now();
+      if (!force && now - lastTelemetryTime < 120) return;
+      lastTelemetryTime = now;
       camera.getWorldDirection(_camForward);
-      // North is -Z, so azimuth 0 when looking along -Z
       const az = (Math.atan2(_camForward.x, -_camForward.z) * 180) / Math.PI;
       const dist = camera.position.distanceTo(controls.target);
       const zoomPct = Math.round(Math.max(25, Math.min(450, (BASE_DISTANCE / Math.max(dist, 1)) * 100)));
@@ -729,6 +867,7 @@ export function Masterplan3D({
       const ov = overlayRef.current;
       const isDark = themeRef.current === 'dark';
 
+      let selectedEntry: (typeof plotEntries)[number] | null = null;
       for (const entry of plotEntries) {
         const latest = latestMap.get(entry.plot.id) ?? entry.plot;
         entry.plot = latest;
@@ -736,19 +875,44 @@ export function Masterplan3D({
         const isHovered = hov === latest.id;
         const isDimmed = flt !== 'all' && latest.status !== flt;
 
-        const hex = plotColorHex(latest.status, ov, isDark, isSelected, isHovered, isDimmed);
+        const hex = plotColorHex(latest.status, latest.color, ov, isDark, isSelected, isHovered, isDimmed);
         entry.mat.color.setHex(hex);
         entry.mat.emissive.setHex(isSelected ? hex : isHovered ? hex : 0x000000);
-        entry.mat.emissiveIntensity = isSelected ? 0.28 : isHovered ? 0.14 : 0;
+        entry.mat.emissiveIntensity = isSelected ? 0.3 : isHovered ? 0.14 : 0;
 
         entry.edgeMat.color.setHex(isSelected ? 0xffffff : isHovered ? 0xf8fafc : isDark ? 0x020617 : 0x1e293b);
         entry.edgeMat.opacity = isSelected ? 1 : isDimmed ? 0.25 : 0.85;
 
-        const targetLift = isSelected ? 0.75 : isHovered ? 0.35 : 0.08;
-        entry.mesh.position.y = targetLift;
-        entry.edge.position.y = targetLift + 0.01;
-        entry.label.position.y = targetLift + (latest.plotType === 'large' ? 1.72 : 1.37);
+        entry.targetY = isSelected ? 0.82 : isHovered ? 0.38 : 0.08;
+        if (!animateAmbient) {
+          entry.currentY = entry.targetY;
+          entry.mesh.position.y = entry.currentY;
+          entry.edge.position.y = entry.currentY + 0.01;
+          entry.label.position.y = entry.currentY + (latest.plotType === 'large' ? 1.72 : 1.37);
+        }
         entry.labelMat.opacity = isDimmed ? 0.28 : 1;
+        if (isSelected) selectedEntry = entry;
+      }
+
+      if (selectedEntry) {
+        beaconRing.visible = true;
+        const hex = plotColorHex(
+          selectedEntry.plot.status,
+          selectedEntry.plot.color,
+          ov,
+          isDark,
+          true,
+          false,
+          false
+        );
+        beaconMat.color.setHex(hex);
+        beaconRing.position.set(selectedEntry.plot.center.x, 0.25, selectedEntry.plot.center.z);
+        if (!animateAmbient) {
+          beaconRing.scale.set(1.15, 1.15, 1);
+          beaconMat.opacity = 0.65;
+        }
+      } else {
+        beaconRing.visible = false;
       }
       requestRender();
     };
@@ -848,15 +1012,76 @@ export function Masterplan3D({
       }
     };
 
+    const updateAmbientAnimations = (elapsedSec: number, dt: number) => {
+      // 1. Smoothly damp plot lifts & radial entrance wave
+      for (const entry of plotEntries) {
+        const goal = elapsedSec < entry.introDelay ? -1.4 : entry.targetY;
+        const nextY = THREE.MathUtils.damp(entry.currentY, goal, elapsedSec < 1.8 ? 5.2 : 11, dt);
+        if (Math.abs(nextY - entry.currentY) > 0.0008) {
+          entry.currentY = nextY;
+          entry.mesh.position.y = nextY;
+          entry.edge.position.y = nextY + 0.01;
+          entry.label.position.y = nextY + (entry.plot.plotType === 'large' ? 1.72 : 1.37);
+        }
+      }
+
+      // 2. Subtle park plaza ripple ring
+      const parkWave = (elapsedSec * 0.42) % 1;
+      const pScale = 1 + parkWave * 0.36;
+      parkPulseRing.scale.set(pScale, pScale, 1);
+      parkPulseMat.opacity = (1 - parkWave) * 0.38;
+
+      // 3. Expanding selection beacon ring around active plot
+      if (beaconRing.visible) {
+        const bWave = (elapsedSec * 0.7) % 1;
+        const bScale = 0.85 + bWave * 0.9;
+        beaconRing.scale.set(bScale, bScale, 1);
+        beaconMat.opacity = (1 - bWave) * 0.78;
+      }
+
+      // 4. Gentle wind sway across tree crowns
+      for (let i = 0; i < treePositions.length; i++) {
+        const [tx, ty, tz] = treePositions[i];
+        const scale = treeScales[i];
+        const swayX = Math.sin(elapsedSec * 1.15 + i * 0.9) * 0.14 * scale;
+        const swayZ = Math.cos(elapsedSec * 0.95 + i * 0.6) * 0.1 * scale;
+        _dummy.position.set(tx + swayX, ty + 3.0 * scale, tz + swayZ);
+        _dummy.scale.set(scale * 1.08, scale * 0.92, scale * 1.05);
+        _dummy.rotation.set(0, i * 1.1, Math.sin(elapsedSec * 1.15 + i * 0.9) * 0.035);
+        _dummy.updateMatrix();
+        crowns.setMatrixAt(i, _dummy.matrix);
+      }
+      crowns.instanceMatrix.needsUpdate = true;
+
+      // 5. Cruise miniature vehicles smoothly along 36m D.P. Road
+      for (const v of vehicles) {
+        const raw = (v.phase + elapsedSec * v.speed) % 1;
+        const u = v.dir === 1 ? raw : 1 - raw;
+        const vx = -22 + u * 144;
+        const vz = 229.5 - vx * (54 / 97.4) + v.laneOffset;
+        v.car.position.set(vx, -0.08, vz);
+      }
+    };
+
+    // Place cars at initial positions immediately so static / software-GL frame looks populated
+    for (const v of vehicles) {
+      const vx = -22 + v.phase * 144;
+      const vz = 229.5 - vx * (54 / 97.4) + v.laneOffset;
+      v.car.position.set(vx, -0.08, vz);
+    }
+
     function requestRender() {
+      if (disposed) return;
       if (renderBusy) {
         renderDirty = true;
         return;
       }
       renderBusy = true;
       frameId = requestAnimationFrame(() => {
+        if (disposed) return;
         const now = performance.now();
-        const dt = Math.min(0.05, (now - lastTime) / 1000);
+        const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
+        const elapsedSec = (now - startTime) / 1000;
         lastTime = now;
         renderDirty = false;
 
@@ -871,13 +1096,19 @@ export function Masterplan3D({
           }
         }
 
+        if (animateAmbient) {
+          updateAmbientAnimations(elapsedSec, dt);
+        }
+
         controls.update();
         renderer.render(scene, camera);
-        emitTelemetry();
+        emitTelemetry(transitionActive);
 
         const done = () => {
           renderBusy = false;
-          if (renderDirty || transitionActive) requestRender();
+          if (!disposed && (renderDirty || transitionActive || animateAmbient || autoRotateActive)) {
+            requestRender();
+          }
         };
         if (isSoftwareGl) afterDraw(done);
         else done();
@@ -980,6 +1211,11 @@ export function Masterplan3D({
         const offset = mode === '2d' ? DEFAULT_2D_OFFSET : DEFAULT_3D_OFFSET;
         setGoal(controls.target.clone().add(offset), controls.target.clone());
       },
+      setAutoRotate: (enabled) => {
+        autoRotateActive = enabled && !isSoftwareGl;
+        controls.autoRotate = autoRotateActive;
+        requestRender();
+      },
       flyToPlot: (plot) => {
         const target = new THREE.Vector3(plot.center.x, 1.0, plot.center.z);
         const offset = viewModeRef.current === '2d' ? new THREE.Vector3(0, 72, 0.2) : new THREE.Vector3(-18, 48, 52);
@@ -996,6 +1232,7 @@ export function Masterplan3D({
     requestRender();
 
     return () => {
+      disposed = true;
       fontsCancelled = true;
       cancelAnimationFrame(frameId);
       clearTimeout(frameId);

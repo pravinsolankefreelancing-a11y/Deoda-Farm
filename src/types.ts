@@ -58,6 +58,7 @@ export interface PlotLiveRecord {
   plotId: string;
   status: PlotStatus;
   ratePerSqFt: number;
+  color?: string;
   notes?: string;
   updatedAt?: unknown;
 }
@@ -65,6 +66,7 @@ export interface PlotLiveRecord {
 export interface MergedPlot extends CadPlot {
   status: PlotStatus;
   ratePerSqFt: number;
+  color?: string;
   notes: string;
   estimatedPriceINR: number;
 }
@@ -74,7 +76,27 @@ export interface ProjectSettings {
   whatsappNumber: string;
   phoneNumber: string;
   defaultRatePerSqFt: number;
+  contactEmail?: string;
+  officeHours?: string;
+  heroKicker?: string;
+  heroHeadline?: string;
+  footerTagline?: string;
+  latitude: number;
+  longitude: number;
+  googleMapsUrl?: string;
+  locationTitle?: string;
+  addressText?: string;
+  surveyNumber?: string;
+  sanctionCode?: string;
+  sanctionDate?: string;
+  architect?: string;
+  ownersText?: string;
+  cadPdfUrl?: string;
+  defaultMapTheme?: MapTheme;
+  showPrices?: boolean;
 }
+
+export type GhlSyncStatus = 'synced' | 'failed' | 'not_configured';
 
 export interface BuyerInquiry {
   id: string;
@@ -86,6 +108,8 @@ export interface BuyerInquiry {
   preferredDate?: string;
   message?: string;
   language: Language;
+  ghlSyncStatus?: GhlSyncStatus;
+  ghlContactId?: string;
   createdAt?: unknown;
   createdAtMillis?: number;
 }

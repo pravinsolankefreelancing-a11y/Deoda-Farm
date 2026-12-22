@@ -58,7 +58,10 @@ interface AppContextValue {
   setupOwner: (username: string, password: string, displayName?: string) => Promise<void>;
   logout: () => void;
   changeMyPassword: (currentPassword: string, newPassword: string) => Promise<void>;
-  updatePlot: (plotId: string, patch: { status: PlotStatus; ratePerSqFt: number; notes?: string }) => Promise<void>;
+  updatePlot: (
+    plotId: string,
+    patch: { status: PlotStatus; ratePerSqFt: number; color?: string | null; notes?: string }
+  ) => Promise<void>;
   saveSettings: (next: ProjectSettings) => Promise<void>;
   submitInquiry: (payload: {
     plotId: string;
@@ -70,6 +73,7 @@ interface AppContextValue {
     message?: string;
   }) => Promise<void>;
   inquiries: BuyerInquiry[];
+  ghlConfigured: boolean;
   removeInquiry: (id: string) => Promise<void>;
   users: AppUserRecord[];
   refreshUsers: () => Promise<void>;
@@ -112,8 +116,27 @@ export function AppProvider({ children }: { children: ReactNode }) {
     whatsappNumber: PROJECT_META.defaultWhatsapp,
     phoneNumber: PROJECT_META.defaultPhone,
     defaultRatePerSqFt: PROJECT_META.defaultRatePerSqFt,
+    contactEmail: '',
+    officeHours: '',
+    heroKicker: '',
+    heroHeadline: '',
+    footerTagline: '',
+    latitude: PROJECT_META.gps.lat,
+    longitude: PROJECT_META.gps.lng,
+    googleMapsUrl: '',
+    locationTitle: '',
+    addressText: `${PROJECT_META.mouza}, ${PROJECT_META.talukaDistrict}`,
+    surveyNumber: PROJECT_META.surveyNumber,
+    sanctionCode: PROJECT_META.sanctionCode,
+    sanctionDate: PROJECT_META.sanctionDate,
+    architect: PROJECT_META.architect,
+    ownersText: PROJECT_META.owners[0],
+    cadPdfUrl: PROJECT_META.cadPdfUrl,
+    defaultMapTheme: 'dark',
+    showPrices: true,
   });
   const [inquiries, setInquiries] = useState<BuyerInquiry[]>([]);
+  const [ghlConfigured, setGhlConfigured] = useState(false);
   const [users, setUsers] = useState<AppUserRecord[]>([]);
 
   const setLang = useCallback((next: Language) => {
@@ -134,6 +157,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
     document.documentElement.lang = lang;
   }, [lang]);
 
+  useEffect(() => {
+    if (settings.projectName) {
+      document.title = settings.projectName;
+    }
+  }, [settings.projectName]);
+
   // Load public plot statuses & settings (zero login required for buyers)
   const loadPublicState = useCallback(async () => {
     try {
@@ -145,24 +174,44 @@ export function AppProvider({ children }: { children: ReactNode }) {
         setLiveMap(data.plots);
       }
       if (data.settings) {
+        const s = data.settings;
         setSettings((prev) => ({
           projectName:
-            typeof data.settings.projectName === 'string' && data.settings.projectName.trim()
-              ? data.settings.projectName
+            typeof s.projectName === 'string' && s.projectName.trim()
+              ? s.projectName
               : prev.projectName,
           whatsappNumber:
-            typeof data.settings.whatsappNumber === 'string' && data.settings.whatsappNumber.trim()
-              ? data.settings.whatsappNumber
+            typeof s.whatsappNumber === 'string' && s.whatsappNumber.trim()
+              ? s.whatsappNumber
               : prev.whatsappNumber,
           phoneNumber:
-            typeof data.settings.phoneNumber === 'string' && data.settings.phoneNumber.trim()
-              ? data.settings.phoneNumber
+            typeof s.phoneNumber === 'string' && s.phoneNumber.trim()
+              ? s.phoneNumber
               : prev.phoneNumber,
           defaultRatePerSqFt:
-            typeof data.settings.defaultRatePerSqFt === 'number' &&
-            Number.isFinite(data.settings.defaultRatePerSqFt)
-              ? data.settings.defaultRatePerSqFt
+            typeof s.defaultRatePerSqFt === 'number' && Number.isFinite(s.defaultRatePerSqFt)
+              ? s.defaultRatePerSqFt
               : prev.defaultRatePerSqFt,
+          contactEmail: typeof s.contactEmail === 'string' ? s.contactEmail : prev.contactEmail,
+          officeHours: typeof s.officeHours === 'string' ? s.officeHours : prev.officeHours,
+          heroKicker: typeof s.heroKicker === 'string' ? s.heroKicker : prev.heroKicker,
+          heroHeadline: typeof s.heroHeadline === 'string' ? s.heroHeadline : prev.heroHeadline,
+          footerTagline: typeof s.footerTagline === 'string' ? s.footerTagline : prev.footerTagline,
+          latitude:
+            typeof s.latitude === 'number' && Number.isFinite(s.latitude) ? s.latitude : prev.latitude,
+          longitude:
+            typeof s.longitude === 'number' && Number.isFinite(s.longitude) ? s.longitude : prev.longitude,
+          googleMapsUrl: typeof s.googleMapsUrl === 'string' ? s.googleMapsUrl : prev.googleMapsUrl,
+          locationTitle: typeof s.locationTitle === 'string' ? s.locationTitle : prev.locationTitle,
+          addressText: typeof s.addressText === 'string' ? s.addressText : prev.addressText,
+          surveyNumber: typeof s.surveyNumber === 'string' ? s.surveyNumber : prev.surveyNumber,
+          sanctionCode: typeof s.sanctionCode === 'string' ? s.sanctionCode : prev.sanctionCode,
+          sanctionDate: typeof s.sanctionDate === 'string' ? s.sanctionDate : prev.sanctionDate,
+          architect: typeof s.architect === 'string' ? s.architect : prev.architect,
+          ownersText: typeof s.ownersText === 'string' ? s.ownersText : prev.ownersText,
+          cadPdfUrl: typeof s.cadPdfUrl === 'string' && s.cadPdfUrl.trim() ? s.cadPdfUrl : prev.cadPdfUrl,
+          defaultMapTheme: s.defaultMapTheme === 'light' ? 'light' : 'dark',
+          showPrices: s.showPrices !== false,
         }));
       }
     } catch (err) {
@@ -197,8 +246,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
       return;
     }
     try {
-      const data = await apiRequest<{ inquiries: BuyerInquiry[] }>('/api/inquiries', { token });
+      const data = await apiRequest<{ inquiries: BuyerInquiry[]; ghlConfigured?: boolean }>('/api/inquiries', { token });
       setInquiries(Array.isArray(data.inquiries) ? data.inquiries : []);
+      setGhlConfigured(Boolean(data.ghlConfigured));
     } catch (err) {
       console.warn('Inquiries fetch warning:', err instanceof Error ? err.message : err);
     }
@@ -242,10 +292,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
           ? live.ratePerSqFt
           : settings.defaultRatePerSqFt;
       const notes = live?.notes ?? '';
+      const color = typeof live?.color === 'string' && live.color.trim() ? live.color.trim() : undefined;
       return {
         ...cad,
         status,
         ratePerSqFt,
+        color,
         notes,
         estimatedPriceINR: Math.round(cad.areaSqft * ratePerSqFt),
       };
@@ -305,7 +357,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
   );
 
   const updatePlot = useCallback(
-    async (plotId: string, patch: { status: PlotStatus; ratePerSqFt: number; notes?: string }) => {
+    async (
+      plotId: string,
+      patch: { status: PlotStatus; ratePerSqFt: number; color?: string | null; notes?: string }
+    ) => {
       const res = await apiRequest<{ plot: PlotLiveRecord }>(
         `/api/plots/${encodeURIComponent(plotId)}`,
         {
@@ -426,6 +481,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         saveSettings,
         submitInquiry,
         inquiries,
+        ghlConfigured,
         removeInquiry,
         users,
         refreshUsers,

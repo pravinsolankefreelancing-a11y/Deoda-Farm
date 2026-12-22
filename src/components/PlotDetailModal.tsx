@@ -28,7 +28,8 @@ export function PlotDetailModal({ plot, onClose }: PlotDetailModalProps) {
   const { lang, settings, submitInquiry } = useApp();
   const t = getT(lang);
 
-  const [formOpen, setFormOpen] = useState(false);
+  const [formOpen, setFormOpen] = useState(true);
+  const showPrices = settings.showPrices !== false;
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
@@ -165,18 +166,22 @@ export function PlotDetailModal({ plot, onClose }: PlotDetailModalProps) {
                   width={boxW}
                   height={boxH}
                   fill={
-                    plot.status === 'available'
-                      ? 'rgba(16,185,129,0.18)'
-                      : plot.status === 'booked'
-                        ? 'rgba(245,158,11,0.18)'
-                        : 'rgba(244,63,94,0.18)'
+                    plot.color
+                      ? `${plot.color}33`
+                      : plot.status === 'available'
+                        ? 'rgba(16,185,129,0.18)'
+                        : plot.status === 'booked'
+                          ? 'rgba(245,158,11,0.18)'
+                          : 'rgba(244,63,94,0.18)'
                   }
                   stroke={
-                    plot.status === 'available'
-                      ? '#10b981'
-                      : plot.status === 'booked'
-                        ? '#f59e0b'
-                        : '#f43f5e'
+                    plot.color
+                      ? plot.color
+                      : plot.status === 'available'
+                        ? '#10b981'
+                        : plot.status === 'booked'
+                          ? '#f59e0b'
+                          : '#f43f5e'
                   }
                   strokeWidth="2"
                 />
@@ -230,15 +235,27 @@ export function PlotDetailModal({ plot, onClose }: PlotDetailModalProps) {
 
             {/* Key Value Summary */}
             <div className="flex flex-col justify-between rounded-xl border border-slate-800 bg-[#0b1326] p-5 space-y-4">
-              <div>
-                <div className="text-xs text-slate-400">{t.plotModal.estValue}</div>
-                <div className="text-3xl font-bold text-white font-mono-num mt-1">
-                  {formatINR(plot.estimatedPriceINR, lang)}
+              {showPrices ? (
+                <div>
+                  <div className="text-xs text-slate-400">{t.plotModal.estValue}</div>
+                  <div className="text-3xl font-bold text-white font-mono-num mt-1">
+                    {formatINR(plot.estimatedPriceINR, lang)}
+                  </div>
+                  <div className="text-xs text-slate-400 font-mono-num mt-1">
+                    {formatNumber(plot.areaSqft, 0)} sq.ft × ₹{formatNumber(plot.ratePerSqFt, 0)}/sq.ft
+                  </div>
                 </div>
-                <div className="text-xs text-slate-400 font-mono-num mt-1">
-                  {formatNumber(plot.areaSqft, 0)} sq.ft × ₹{formatNumber(plot.ratePerSqFt, 0)}/sq.ft
+              ) : (
+                <div>
+                  <div className="text-xs text-slate-400">{t.plotModal.netAreaSqft}</div>
+                  <div className="text-3xl font-bold text-white font-mono-num mt-1">
+                    {formatNumber(plot.areaSqft, 0)} sq.ft
+                  </div>
+                  <div className="text-xs text-slate-400 font-mono-num mt-1">
+                    {plot.dimensionsLabel}
+                  </div>
                 </div>
-              </div>
+              )}
 
               <div className="grid grid-cols-2 gap-3 pt-3 border-t border-slate-800">
                 <div>
@@ -277,7 +294,9 @@ export function PlotDetailModal({ plot, onClose }: PlotDetailModalProps) {
                       plot.secondaryFacing ? ` / ${t.facing[plot.secondaryFacing]}` : ''
                     }`,
                   },
-                  { label: t.plotModal.rateLabel, value: `₹${formatNumber(plot.ratePerSqFt, 0)} / sq.ft` },
+                  ...(showPrices
+                    ? [{ label: t.plotModal.rateLabel, value: `₹${formatNumber(plot.ratePerSqFt, 0)} / sq.ft` }]
+                    : []),
                 ].map((row) => (
                   <tr key={row.label} className="bg-[#091122]">
                     <td className="px-4 py-2.5 text-slate-400">{row.label}</td>
@@ -304,7 +323,13 @@ export function PlotDetailModal({ plot, onClose }: PlotDetailModalProps) {
           {/* Direct Action CTAs */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <a
-              href={buildWhatsappPlotUrl(settings.whatsappNumber, settings.projectName, plot, lang)}
+              href={buildWhatsappPlotUrl(
+                settings.whatsappNumber,
+                settings.projectName,
+                plot,
+                lang,
+                settings.surveyNumber
+              )}
               target="_blank"
               rel="noreferrer"
               className="flex items-center justify-center gap-2 px-4 py-3 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-sm transition-colors"

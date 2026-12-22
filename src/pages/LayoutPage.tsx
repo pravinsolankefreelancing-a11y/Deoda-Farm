@@ -1,4 +1,4 @@
-import { FormEvent, useState } from 'react';
+import { FormEvent, useEffect, useState } from 'react';
 import {
   ArrowLeft,
   Globe,
@@ -37,7 +37,13 @@ export function LayoutPage({
   const { lang, toggleLang, plots, settings } = useApp();
   const t = getT(lang);
 
-  const [theme, setTheme] = useState<MapTheme>('dark');
+  const [theme, setTheme] = useState<MapTheme>(settings.defaultMapTheme ?? 'dark');
+
+  useEffect(() => {
+    if (settings.defaultMapTheme) {
+      setTheme(settings.defaultMapTheme);
+    }
+  }, [settings.defaultMapTheme]);
   const [searchVal, setSearchVal] = useState('');
   const [notFound, setNotFound] = useState(false);
 
@@ -81,7 +87,7 @@ export function LayoutPage({
             </span>
             <span className="text-slate-600">·</span>
             <span className="text-xs text-slate-400 font-mono-num truncate">
-              {PROJECT_META.surveyNumber}
+              {settings.surveyNumber?.trim() || PROJECT_META.surveyNumber}
             </span>
           </div>
         </div>

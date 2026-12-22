@@ -46,6 +46,12 @@ export function MasterplanSVG({
     if (!showOverlay) {
       return isDark ? (isSelected ? '#1e3a5f' : '#182235') : isSelected ? '#bfdbfe' : '#e2e8f0';
     }
+    if (isDimmed) {
+      return isDark ? '#111827' : '#cbd5e1';
+    }
+    if (plot.color && /^#[0-9a-fA-F]{6}$/.test(plot.color)) {
+      return plot.color;
+    }
     const base =
       plot.status === 'available'
         ? isDark
@@ -70,7 +76,7 @@ export function MasterplanSVG({
             : isSelected
               ? '#e11d48'
               : '#fb7185';
-    return isDimmed ? (isDark ? '#111827' : '#cbd5e1') : base;
+    return base;
   };
 
   return (

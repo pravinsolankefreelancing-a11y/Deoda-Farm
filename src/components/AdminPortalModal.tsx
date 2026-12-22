@@ -14,8 +14,9 @@ import {
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { getT } from '../data/translations';
-import { PlotStatus, UserRole } from '../types';
+import { MapTheme, PlotStatus, UserRole } from '../types';
 import { formatNumber } from '../utils/formatters';
+import { STANDARD_PLOT_COLORS } from '../utils/plotColors';
 
 interface AdminPortalModalProps {
   onClose?: () => void;
@@ -49,6 +50,7 @@ export function AdminPortalModal({
     updatePlot,
     saveSettings,
     inquiries,
+    ghlConfigured,
     removeInquiry,
     users,
     createUser,
@@ -78,6 +80,24 @@ export function AdminPortalModal({
   const [waNum, setWaNum] = useState(settings.whatsappNumber);
   const [phNum, setPhNum] = useState(settings.phoneNumber);
   const [defRate, setDefRate] = useState(String(settings.defaultRatePerSqFt));
+  const [contactEmail, setContactEmail] = useState(settings.contactEmail ?? '');
+  const [officeHours, setOfficeHours] = useState(settings.officeHours ?? '');
+  const [heroKicker, setHeroKicker] = useState(settings.heroKicker ?? '');
+  const [heroHeadline, setHeroHeadline] = useState(settings.heroHeadline ?? '');
+  const [footerTagline, setFooterTagline] = useState(settings.footerTagline ?? '');
+  const [latStr, setLatStr] = useState(String(settings.latitude));
+  const [lngStr, setLngStr] = useState(String(settings.longitude));
+  const [googleMapsUrl, setGoogleMapsUrl] = useState(settings.googleMapsUrl ?? '');
+  const [locationTitle, setLocationTitle] = useState(settings.locationTitle ?? '');
+  const [addressText, setAddressText] = useState(settings.addressText ?? '');
+  const [surveyNumber, setSurveyNumber] = useState(settings.surveyNumber ?? '');
+  const [sanctionCode, setSanctionCode] = useState(settings.sanctionCode ?? '');
+  const [sanctionDate, setSanctionDate] = useState(settings.sanctionDate ?? '');
+  const [architect, setArchitect] = useState(settings.architect ?? '');
+  const [ownersText, setOwnersText] = useState(settings.ownersText ?? '');
+  const [cadPdfUrl, setCadPdfUrl] = useState(settings.cadPdfUrl ?? '');
+  const [defaultMapTheme, setDefaultMapTheme] = useState<MapTheme>(settings.defaultMapTheme ?? 'dark');
+  const [showPrices, setShowPrices] = useState<boolean>(settings.showPrices !== false);
   const [settingsSaved, setSettingsSaved] = useState(false);
   const [settingsErr, setSettingsErr] = useState('');
 
@@ -105,6 +125,24 @@ export function AdminPortalModal({
     setWaNum(settings.whatsappNumber);
     setPhNum(settings.phoneNumber);
     setDefRate(String(settings.defaultRatePerSqFt));
+    setContactEmail(settings.contactEmail ?? '');
+    setOfficeHours(settings.officeHours ?? '');
+    setHeroKicker(settings.heroKicker ?? '');
+    setHeroHeadline(settings.heroHeadline ?? '');
+    setFooterTagline(settings.footerTagline ?? '');
+    setLatStr(String(settings.latitude));
+    setLngStr(String(settings.longitude));
+    setGoogleMapsUrl(settings.googleMapsUrl ?? '');
+    setLocationTitle(settings.locationTitle ?? '');
+    setAddressText(settings.addressText ?? '');
+    setSurveyNumber(settings.surveyNumber ?? '');
+    setSanctionCode(settings.sanctionCode ?? '');
+    setSanctionDate(settings.sanctionDate ?? '');
+    setArchitect(settings.architect ?? '');
+    setOwnersText(settings.ownersText ?? '');
+    setCadPdfUrl(settings.cadPdfUrl ?? '');
+    setDefaultMapTheme(settings.defaultMapTheme ?? 'dark');
+    setShowPrices(settings.showPrices !== false);
   }, [settings]);
 
   const filteredPlots = useMemo(() => {
@@ -145,10 +183,16 @@ export function AdminPortalModal({
     }
   };
 
-  const handleStatusChange = async (plotId: string, status: PlotStatus, currentRate: number, notes: string) => {
+  const handleStatusChange = async (
+    plotId: string,
+    status: PlotStatus,
+    currentRate: number,
+    notes: string,
+    color?: string
+  ) => {
     setSavingPlotId(plotId);
     try {
-      await updatePlot(plotId, { status, ratePerSqFt: currentRate, notes });
+      await updatePlot(plotId, { status, ratePerSqFt: currentRate, notes, color: color ?? null });
       setSavedPlotId(plotId);
       setTimeout(() => setSavedPlotId((prev) => (prev === plotId ? null : prev)), 1500);
     } finally {
@@ -156,13 +200,36 @@ export function AdminPortalModal({
     }
   };
 
-  const handleRateSave = async (plotId: string, status: PlotStatus, fallbackRate: number, notes: string) => {
+  const handleRateSave = async (
+    plotId: string,
+    status: PlotStatus,
+    fallbackRate: number,
+    notes: string,
+    color?: string
+  ) => {
     const draft = rateDrafts[plotId];
     const parsed = draft !== undefined ? Number(draft) : fallbackRate;
     if (!Number.isFinite(parsed) || parsed < 0) return;
     setSavingPlotId(plotId);
     try {
-      await updatePlot(plotId, { status, ratePerSqFt: parsed, notes });
+      await updatePlot(plotId, { status, ratePerSqFt: parsed, notes, color: color ?? null });
+      setSavedPlotId(plotId);
+      setTimeout(() => setSavedPlotId((prev) => (prev === plotId ? null : prev)), 1500);
+    } finally {
+      setSavingPlotId(null);
+    }
+  };
+
+  const handleColorChange = async (
+    plotId: string,
+    status: PlotStatus,
+    currentRate: number,
+    notes: string,
+    color: string | null
+  ) => {
+    setSavingPlotId(plotId);
+    try {
+      await updatePlot(plotId, { status, ratePerSqFt: currentRate, notes, color });
       setSavedPlotId(plotId);
       setTimeout(() => setSavedPlotId((prev) => (prev === plotId ? null : prev)), 1500);
     } finally {
@@ -173,15 +240,43 @@ export function AdminPortalModal({
   const handleSaveSettings = async (e: FormEvent) => {
     e.preventDefault();
     setSettingsErr('');
+    const lat = Number(latStr);
+    const lng = Number(lngStr);
+    if (!Number.isFinite(lat) || lat < -90 || lat > 90) {
+      setSettingsErr('Latitude must be between -90 and 90.');
+      return;
+    }
+    if (!Number.isFinite(lng) || lng < -180 || lng > 180) {
+      setSettingsErr('Longitude must be between -180 and 180.');
+      return;
+    }
     try {
       await saveSettings({
         projectName: projName,
         whatsappNumber: waNum,
         phoneNumber: phNum,
         defaultRatePerSqFt: Number(defRate) || settings.defaultRatePerSqFt,
+        contactEmail,
+        officeHours,
+        heroKicker,
+        heroHeadline,
+        footerTagline,
+        latitude: lat,
+        longitude: lng,
+        googleMapsUrl,
+        locationTitle,
+        addressText,
+        surveyNumber,
+        sanctionCode,
+        sanctionDate,
+        architect,
+        ownersText,
+        cadPdfUrl,
+        defaultMapTheme,
+        showPrices,
       });
       setSettingsSaved(true);
-      setTimeout(() => setSettingsSaved(false), 2000);
+      setTimeout(() => setSettingsSaved(false), 2500);
     } catch (err) {
       setSettingsErr(err instanceof Error ? err.message : 'Failed to save settings.');
     }
@@ -542,6 +637,7 @@ export function AdminPortalModal({
                         <th className="px-4 py-3 font-semibold text-right">{t.schedule.colSqft}</th>
                         <th className="px-4 py-3 font-semibold">{t.admin.ratePlaceholder}</th>
                         <th className="px-4 py-3 font-semibold">{t.schedule.colStatus}</th>
+                        <th className="px-4 py-3 font-semibold">{t.admin.colColor}</th>
                         <th className="px-4 py-3 font-semibold text-right">Sync</th>
                       </tr>
                     </thead>
@@ -570,7 +666,7 @@ export function AdminPortalModal({
                                 <button
                                   type="button"
                                   disabled={isSaving}
-                                  onClick={() => handleRateSave(p.id, p.status, p.ratePerSqFt, p.notes)}
+                                  onClick={() => handleRateSave(p.id, p.status, p.ratePerSqFt, p.notes, p.color)}
                                   className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-medium cursor-pointer"
                                 >
                                   {t.admin.saveRate}
@@ -593,13 +689,58 @@ export function AdminPortalModal({
                                       key={st}
                                       type="button"
                                       disabled={isSaving}
-                                      onClick={() => handleStatusChange(p.id, st, p.ratePerSqFt, p.notes)}
+                                      onClick={() => handleStatusChange(p.id, st, p.ratePerSqFt, p.notes, p.color)}
                                       className={`px-2.5 py-1 rounded text-[11px] font-semibold transition-colors cursor-pointer ${cls}`}
                                     >
                                       {t.status[st]}
                                     </button>
                                   );
                                 })}
+                              </div>
+                            </td>
+                            <td className="px-4 py-2.5">
+                              <div className="flex items-center gap-1">
+                                {STANDARD_PLOT_COLORS.map((swatch) => {
+                                  const isSelected = p.color?.toLowerCase() === swatch.hex.toLowerCase();
+                                  return (
+                                    <button
+                                      key={swatch.hex}
+                                      type="button"
+                                      disabled={isSaving}
+                                      title={lang === 'mr' ? swatch.labelMr : swatch.labelEn}
+                                      aria-label={`${p.plotNumber} ${swatch.labelEn}`}
+                                      onClick={() =>
+                                        handleColorChange(
+                                          p.id,
+                                          p.status,
+                                          p.ratePerSqFt,
+                                          p.notes,
+                                          isSelected ? null : swatch.hex
+                                        )
+                                      }
+                                      style={{ backgroundColor: swatch.hex }}
+                                      className={`w-4 h-4 rounded-sm transition-transform cursor-pointer disabled:opacity-50 ${
+                                        isSelected
+                                          ? 'ring-2 ring-white ring-offset-1 ring-offset-[#080f1e] scale-110'
+                                          : 'opacity-75 hover:opacity-100 hover:scale-110'
+                                      }`}
+                                    />
+                                  );
+                                })}
+                                {p.color && (
+                                  <button
+                                    type="button"
+                                    disabled={isSaving}
+                                    title={t.admin.defaultColor}
+                                    aria-label={t.admin.defaultColor}
+                                    onClick={() =>
+                                      handleColorChange(p.id, p.status, p.ratePerSqFt, p.notes, null)
+                                    }
+                                    className="w-4 h-4 ml-0.5 rounded-sm border border-slate-700 text-slate-400 hover:text-white hover:border-slate-500 flex items-center justify-center cursor-pointer"
+                                  >
+                                    <X className="w-2.5 h-2.5" />
+                                  </button>
+                                )}
                               </div>
                             </td>
                             <td className="px-4 py-2.5 text-right text-emerald-400">
@@ -623,10 +764,28 @@ export function AdminPortalModal({
             {/* INQUIRIES TAB */}
             {tab === 'inquiries' && (
               <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-800/80 text-xs">
+                  <span className={ghlConfigured ? 'text-emerald-400 font-medium' : 'text-slate-400'}>
+                    {ghlConfigured ? t.admin.ghlConnected : t.admin.ghlNotConfigured}
+                  </span>
+                </div>
                 {inquiries.length === 0 ? (
                   <p className="text-sm text-slate-400 py-10 text-center">{t.admin.noInquiries}</p>
                 ) : (
-                  inquiries.map((inq) => (
+                  inquiries.map((inq) => {
+                    const syncLabel =
+                      inq.ghlSyncStatus === 'synced'
+                        ? t.admin.ghlSynced
+                        : inq.ghlSyncStatus === 'failed'
+                          ? t.admin.ghlFailed
+                          : t.admin.ghlLocal;
+                    const syncColor =
+                      inq.ghlSyncStatus === 'synced'
+                        ? 'text-emerald-400'
+                        : inq.ghlSyncStatus === 'failed'
+                          ? 'text-rose-400'
+                          : 'text-slate-500';
+                    return (
                     <div
                       key={inq.id}
                       className="flex flex-wrap items-start justify-between gap-4 p-4 rounded-xl bg-[#0b1326] border border-slate-800"
@@ -646,6 +805,8 @@ export function AdminPortalModal({
                               </span>
                             </>
                           )}
+                          <span className="text-slate-600">·</span>
+                          <span className={`text-[11px] font-medium ${syncColor}`}>{syncLabel}</span>
                         </div>
                         <div className="text-xs text-slate-300 font-mono-num">
                           {inq.phone}
@@ -662,66 +823,310 @@ export function AdminPortalModal({
                         <span>{t.admin.deleteInquiry}</span>
                       </button>
                     </div>
-                  ))
+                    );
+                  })
                 )}
               </div>
             )}
 
             {/* SETTINGS TAB */}
             {tab === 'settings' && (
-              <form onSubmit={handleSaveSettings} className="max-w-lg space-y-4">
-                <div>
-                  <label className="block text-xs text-slate-400 mb-1.5">{t.admin.settingsProjectName}</label>
-                  <input
-                    type="text"
-                    required
-                    value={projName}
-                    onChange={(e) => setProjName(e.target.value)}
-                    className="w-full px-3.5 py-2.5 rounded-lg bg-[#04070f] border border-slate-700 text-sm text-white focus:outline-none focus:border-emerald-500"
-                  />
+              <form onSubmit={handleSaveSettings} className="max-w-4xl space-y-6">
+                {/* Group 1: Branding & Pricing */}
+                <div className="rounded-xl bg-[#0b1326] border border-slate-800 p-5 space-y-4">
+                  <h3 className="font-display text-sm font-bold text-white">{t.admin.settingsGroupBranding}</h3>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                    <div>
+                      <label className="block text-xs text-slate-400 mb-1.5">{t.admin.settingsProjectName}</label>
+                      <input
+                        type="text"
+                        required
+                        maxLength={100}
+                        value={projName}
+                        onChange={(e) => setProjName(e.target.value)}
+                        className="w-full px-3.5 py-2.5 rounded-lg bg-[#04070f] border border-slate-700 text-sm text-white focus:outline-none focus:border-emerald-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs text-slate-400 mb-1.5">{t.admin.settingsDefaultRate}</label>
+                      <input
+                        type="number"
+                        min={0}
+                        value={defRate}
+                        onChange={(e) => setDefRate(e.target.value)}
+                        className="w-full px-3.5 py-2.5 rounded-lg bg-[#04070f] border border-slate-700 text-sm text-white font-mono-num focus:outline-none focus:border-emerald-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs text-slate-400 mb-1.5">{t.admin.settingsDefaultMapTheme}</label>
+                      <select
+                        value={defaultMapTheme}
+                        onChange={(e) => setDefaultMapTheme(e.target.value === 'light' ? 'light' : 'dark')}
+                        className="w-full px-3.5 py-2.5 rounded-lg bg-[#04070f] border border-slate-700 text-sm text-white focus:outline-none focus:border-emerald-500"
+                      >
+                        <option value="dark">{t.mapSection.darkMode}</option>
+                        <option value="light">{t.mapSection.lightMode}</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-xs text-slate-400 mb-1.5">{t.admin.settingsHeroKicker}</label>
+                      <input
+                        type="text"
+                        maxLength={180}
+                        value={heroKicker}
+                        onChange={(e) => setHeroKicker(e.target.value)}
+                        placeholder={t.hero.kicker}
+                        className="w-full px-3.5 py-2.5 rounded-lg bg-[#04070f] border border-slate-700 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs text-slate-400 mb-1.5">{t.admin.settingsHeroHeadline}</label>
+                      <input
+                        type="text"
+                        maxLength={180}
+                        value={heroHeadline}
+                        onChange={(e) => setHeroHeadline(e.target.value)}
+                        placeholder={t.hero.headline}
+                        className="w-full px-3.5 py-2.5 rounded-lg bg-[#04070f] border border-slate-700 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-xs text-slate-400 mb-1.5">{t.admin.settingsFooterTagline}</label>
+                    <input
+                      type="text"
+                      maxLength={240}
+                      value={footerTagline}
+                      onChange={(e) => setFooterTagline(e.target.value)}
+                      placeholder={t.footer.tagline}
+                      className="w-full px-3.5 py-2.5 rounded-lg bg-[#04070f] border border-slate-700 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+                    />
+                  </div>
+                  <div className="flex items-center justify-between gap-4 pt-3 border-t border-slate-800/80">
+                    <div className="space-y-0.5">
+                      <div className="text-xs font-semibold text-white">{t.admin.settingsShowPrices}</div>
+                      <div className="text-[11px] text-slate-400">{t.admin.settingsShowPricesHint}</div>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={showPrices}
+                      onClick={() => setShowPrices((prev) => !prev)}
+                      className={`relative inline-flex h-6 w-11 shrink-0 rounded-full transition-colors cursor-pointer ${
+                        showPrices ? 'bg-emerald-500' : 'bg-slate-700'
+                      }`}
+                    >
+                      <span
+                        className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform mt-0.5 ${
+                          showPrices ? 'translate-x-5' : 'translate-x-0.5'
+                        }`}
+                      />
+                    </button>
+                  </div>
                 </div>
-                <div>
-                  <label className="block text-xs text-slate-400 mb-1.5">{t.admin.settingsWhatsapp}</label>
-                  <input
-                    type="text"
-                    required
-                    value={waNum}
-                    onChange={(e) => setWaNum(e.target.value)}
-                    className="w-full px-3.5 py-2.5 rounded-lg bg-[#04070f] border border-slate-700 text-sm text-white font-mono-num focus:outline-none focus:border-emerald-500"
-                  />
+
+                {/* Group 2: Contact & WhatsApp */}
+                <div className="rounded-xl bg-[#0b1326] border border-slate-800 p-5 space-y-4">
+                  <h3 className="font-display text-sm font-bold text-white">{t.admin.settingsGroupContact}</h3>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-xs text-slate-400 mb-1.5">{t.admin.settingsWhatsapp}</label>
+                      <input
+                        type="text"
+                        required
+                        maxLength={20}
+                        value={waNum}
+                        onChange={(e) => setWaNum(e.target.value)}
+                        className="w-full px-3.5 py-2.5 rounded-lg bg-[#04070f] border border-slate-700 text-sm text-white font-mono-num focus:outline-none focus:border-emerald-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs text-slate-400 mb-1.5">{t.admin.settingsPhone}</label>
+                      <input
+                        type="text"
+                        required
+                        maxLength={20}
+                        value={phNum}
+                        onChange={(e) => setPhNum(e.target.value)}
+                        className="w-full px-3.5 py-2.5 rounded-lg bg-[#04070f] border border-slate-700 text-sm text-white font-mono-num focus:outline-none focus:border-emerald-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs text-slate-400 mb-1.5">{t.admin.settingsContactEmail}</label>
+                      <input
+                        type="email"
+                        maxLength={160}
+                        value={contactEmail}
+                        onChange={(e) => setContactEmail(e.target.value)}
+                        placeholder="sales@example.com"
+                        className="w-full px-3.5 py-2.5 rounded-lg bg-[#04070f] border border-slate-700 text-sm text-white font-mono-num placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs text-slate-400 mb-1.5">{t.admin.settingsOfficeHours}</label>
+                      <input
+                        type="text"
+                        maxLength={100}
+                        value={officeHours}
+                        onChange={(e) => setOfficeHours(e.target.value)}
+                        placeholder="9:00 AM – 7:00 PM"
+                        className="w-full px-3.5 py-2.5 rounded-lg bg-[#04070f] border border-slate-700 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+                      />
+                    </div>
+                  </div>
                 </div>
-                <div>
-                  <label className="block text-xs text-slate-400 mb-1.5">{t.admin.settingsPhone}</label>
-                  <input
-                    type="text"
-                    required
-                    value={phNum}
-                    onChange={(e) => setPhNum(e.target.value)}
-                    className="w-full px-3.5 py-2.5 rounded-lg bg-[#04070f] border border-slate-700 text-sm text-white font-mono-num focus:outline-none focus:border-emerald-500"
-                  />
+
+                {/* Group 3: Google Location & Map */}
+                <div className="rounded-xl bg-[#0b1326] border border-slate-800 p-5 space-y-4">
+                  <h3 className="font-display text-sm font-bold text-white">{t.admin.settingsGroupLocation}</h3>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-xs text-slate-400 mb-1.5">{t.admin.settingsLatitude}</label>
+                      <input
+                        type="number"
+                        step="any"
+                        min={-90}
+                        max={90}
+                        required
+                        value={latStr}
+                        onChange={(e) => setLatStr(e.target.value)}
+                        className="w-full px-3.5 py-2.5 rounded-lg bg-[#04070f] border border-slate-700 text-sm text-white font-mono-num focus:outline-none focus:border-emerald-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs text-slate-400 mb-1.5">{t.admin.settingsLongitude}</label>
+                      <input
+                        type="number"
+                        step="any"
+                        min={-180}
+                        max={180}
+                        required
+                        value={lngStr}
+                        onChange={(e) => setLngStr(e.target.value)}
+                        className="w-full px-3.5 py-2.5 rounded-lg bg-[#04070f] border border-slate-700 text-sm text-white font-mono-num focus:outline-none focus:border-emerald-500"
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-xs text-slate-400 mb-1.5">{t.admin.settingsGoogleMapsUrl}</label>
+                    <input
+                      type="url"
+                      maxLength={500}
+                      value={googleMapsUrl}
+                      onChange={(e) => setGoogleMapsUrl(e.target.value)}
+                      placeholder="https://maps.google.com/..."
+                      className="w-full px-3.5 py-2.5 rounded-lg bg-[#04070f] border border-slate-700 text-sm text-white font-mono-num placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+                    />
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-xs text-slate-400 mb-1.5">{t.admin.settingsLocationTitle}</label>
+                      <input
+                        type="text"
+                        maxLength={140}
+                        value={locationTitle}
+                        onChange={(e) => setLocationTitle(e.target.value)}
+                        placeholder={t.location.title}
+                        className="w-full px-3.5 py-2.5 rounded-lg bg-[#04070f] border border-slate-700 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs text-slate-400 mb-1.5">{t.admin.settingsAddressText}</label>
+                      <input
+                        type="text"
+                        maxLength={240}
+                        value={addressText}
+                        onChange={(e) => setAddressText(e.target.value)}
+                        className="w-full px-3.5 py-2.5 rounded-lg bg-[#04070f] border border-slate-700 text-sm text-white focus:outline-none focus:border-emerald-500"
+                      />
+                    </div>
+                  </div>
                 </div>
-                <div>
-                  <label className="block text-xs text-slate-400 mb-1.5">{t.admin.settingsDefaultRate}</label>
-                  <input
-                    type="number"
-                    min={0}
-                    value={defRate}
-                    onChange={(e) => setDefRate(e.target.value)}
-                    className="w-full px-3.5 py-2.5 rounded-lg bg-[#04070f] border border-slate-700 text-sm text-white font-mono-num focus:outline-none focus:border-emerald-500"
-                  />
+
+                {/* Group 4: Sanction & Layout Record */}
+                <div className="rounded-xl bg-[#0b1326] border border-slate-800 p-5 space-y-4">
+                  <h3 className="font-display text-sm font-bold text-white">{t.admin.settingsGroupSanction}</h3>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                    <div>
+                      <label className="block text-xs text-slate-400 mb-1.5">{t.admin.settingsSurveyNumber}</label>
+                      <input
+                        type="text"
+                        maxLength={80}
+                        value={surveyNumber}
+                        onChange={(e) => setSurveyNumber(e.target.value)}
+                        className="w-full px-3.5 py-2.5 rounded-lg bg-[#04070f] border border-slate-700 text-sm text-white font-mono-num focus:outline-none focus:border-emerald-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs text-slate-400 mb-1.5">{t.admin.settingsSanctionCode}</label>
+                      <input
+                        type="text"
+                        maxLength={80}
+                        value={sanctionCode}
+                        onChange={(e) => setSanctionCode(e.target.value)}
+                        className="w-full px-3.5 py-2.5 rounded-lg bg-[#04070f] border border-slate-700 text-sm text-white font-mono-num focus:outline-none focus:border-emerald-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs text-slate-400 mb-1.5">{t.admin.settingsSanctionDate}</label>
+                      <input
+                        type="text"
+                        maxLength={40}
+                        value={sanctionDate}
+                        onChange={(e) => setSanctionDate(e.target.value)}
+                        className="w-full px-3.5 py-2.5 rounded-lg bg-[#04070f] border border-slate-700 text-sm text-white font-mono-num focus:outline-none focus:border-emerald-500"
+                      />
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-xs text-slate-400 mb-1.5">{t.admin.settingsArchitect}</label>
+                      <input
+                        type="text"
+                        maxLength={140}
+                        value={architect}
+                        onChange={(e) => setArchitect(e.target.value)}
+                        className="w-full px-3.5 py-2.5 rounded-lg bg-[#04070f] border border-slate-700 text-sm text-white focus:outline-none focus:border-emerald-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs text-slate-400 mb-1.5">{t.admin.settingsOwnersText}</label>
+                      <input
+                        type="text"
+                        maxLength={200}
+                        value={ownersText}
+                        onChange={(e) => setOwnersText(e.target.value)}
+                        className="w-full px-3.5 py-2.5 rounded-lg bg-[#04070f] border border-slate-700 text-sm text-white focus:outline-none focus:border-emerald-500"
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-xs text-slate-400 mb-1.5">{t.admin.settingsCadPdfUrl}</label>
+                    <input
+                      type="text"
+                      maxLength={500}
+                      value={cadPdfUrl}
+                      onChange={(e) => setCadPdfUrl(e.target.value)}
+                      className="w-full px-3.5 py-2.5 rounded-lg bg-[#04070f] border border-slate-700 text-sm text-white font-mono-num focus:outline-none focus:border-emerald-500"
+                    />
+                  </div>
                 </div>
 
                 {settingsErr && <p className="text-xs text-rose-400">{settingsErr}</p>}
 
-                <div className="flex items-center gap-3 pt-2">
+                <div className="flex items-center gap-3 pt-1">
                   <button
                     type="submit"
-                    className="px-5 py-2.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-sm transition-colors cursor-pointer"
+                    className="px-6 py-2.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-sm transition-colors cursor-pointer"
                   >
                     {t.admin.saveSettings}
                   </button>
                   {settingsSaved && (
-                    <span className="text-xs text-emerald-400 font-medium">{t.admin.saved}</span>
+                    <span className="inline-flex items-center gap-1 text-xs text-emerald-400 font-medium">
+                      <Check className="w-3.5 h-3.5" /> {t.admin.saved}
+                    </span>
                   )}
                 </div>
               </form>

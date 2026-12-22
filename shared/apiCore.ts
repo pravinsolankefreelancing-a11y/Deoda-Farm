@@ -31,6 +31,7 @@ export interface StoredPlotRecord {
   plotId: string;
   status: PlotStatus;
   ratePerSqFt: number;
+  color?: string;
   notes?: string;
   updatedAt: string;
 }
@@ -40,8 +41,28 @@ export interface StoredSettings {
   whatsappNumber: string;
   phoneNumber: string;
   defaultRatePerSqFt: number;
+  contactEmail?: string;
+  officeHours?: string;
+  heroKicker?: string;
+  heroHeadline?: string;
+  footerTagline?: string;
+  latitude: number;
+  longitude: number;
+  googleMapsUrl?: string;
+  locationTitle?: string;
+  addressText?: string;
+  surveyNumber?: string;
+  sanctionCode?: string;
+  sanctionDate?: string;
+  architect?: string;
+  ownersText?: string;
+  cadPdfUrl?: string;
+  defaultMapTheme?: 'dark' | 'light';
+  showPrices: boolean;
   updatedAt: string;
 }
+
+export type GhlSyncStatus = 'synced' | 'failed' | 'not_configured';
 
 export interface StoredInquiry {
   id: string;
@@ -53,6 +74,8 @@ export interface StoredInquiry {
   preferredDate?: string;
   message?: string;
   language: Language;
+  ghlSyncStatus?: GhlSyncStatus;
+  ghlContactId?: string;
   createdAt: string;
   createdAtMillis: number;
 }
@@ -84,16 +107,59 @@ const TOKEN_TTL_SECONDS = 60 * 60 * 12; // 12 hours
 const MAX_INQUIRIES = 2000;
 const USERNAME_RE = /^[a-z0-9._%+\-@]{3,120}$/;
 const PLOT_ID_RE = /^[a-zA-Z0-9_-]{1,16}$/;
+const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 const VALID_STATUSES: ReadonlySet<string> = new Set(['available', 'booked', 'sold']);
 const VALID_ROLES: ReadonlySet<string> = new Set(['owner', 'admin']);
+const ALLOWED_GHL_HOSTS: ReadonlySet<string> = new Set([
+  'services.leadconnectorhq.com',
+  'rest.gohighlevel.com',
+]);
 
 export const DEFAULT_SETTINGS: StoredSettings = {
   projectName: 'Dewada Green',
   whatsappNumber: '+91 8208286141',
   phoneNumber: '+91 8208286141',
   defaultRatePerSqFt: 1850,
+  contactEmail: '',
+  officeHours: '',
+  heroKicker: '',
+  heroHeadline: '',
+  footerTagline: '',
+  latitude: 19.8442,
+  longitude: 75.2998,
+  googleMapsUrl: '',
+  locationTitle: '',
+  addressText: 'Village Etkheda (Itkheda), Tq. & Dist. Aurangabad (Chhatrapati Sambhajinagar)',
+  surveyNumber: 'Gut No. 18 (pt)',
+  sanctionCode: 'AMC/TPS/Lyt-256/2012',
+  sanctionDate: '25/01/2012',
+  architect: 'Sharad K. Gawali (Reg. No. CA/2011/52995)',
+  ownersText: 'Mr. Sudhakar Bhikkan Lakhapati (For G.P.A.)',
+  cadPdfUrl: '/assets/aistudio/Gut_no._18_Layout_3cf1792c.pdf',
+  defaultMapTheme: 'dark',
+  showPrices: true,
   updatedAt: new Date().toISOString(),
 };
+
+function sanitizeOptionalText(value: unknown, maxLen: number): string {
+  return typeof value === 'string' ? value.trim().slice(0, maxLen) : '';
+}
+
+function isSafeHttpUrl(raw: string): boolean {
+  if (!raw) return true;
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+function isSafePdfUrl(raw: string): boolean {
+  if (!raw) return true;
+  if (raw.startsWith('/') && !raw.startsWith('//')) return true;
+  return isSafeHttpUrl(raw);
+}
 
 export function createEmptyStore(): DataStore {
   return {
@@ -101,6 +167,58 @@ export function createEmptyStore(): DataStore {
     plots: {},
     settings: { ...DEFAULT_SETTINGS },
     inquiries: [],
+  };
+}
+
+export function normalizeSettings(raw: unknown): StoredSettings {
+  if (!raw || typeof raw !== 'object') {
+    return { ...DEFAULT_SETTINGS };
+  }
+  const s = raw as Partial<StoredSettings>;
+  const lat = typeof s.latitude === 'number' && Number.isFinite(s.latitude) && s.latitude >= -90 && s.latitude <= 90
+    ? s.latitude
+    : DEFAULT_SETTINGS.latitude;
+  const lng = typeof s.longitude === 'number' && Number.isFinite(s.longitude) && s.longitude >= -180 && s.longitude <= 180
+    ? s.longitude
+    : DEFAULT_SETTINGS.longitude;
+  const mapsUrl = sanitizeOptionalText(s.googleMapsUrl, 500);
+  const pdfUrl = sanitizeOptionalText(s.cadPdfUrl, 500);
+  return {
+    projectName:
+      typeof s.projectName === 'string' && s.projectName.trim()
+        ? s.projectName.trim().slice(0, 100)
+        : DEFAULT_SETTINGS.projectName,
+    whatsappNumber:
+      typeof s.whatsappNumber === 'string' && s.whatsappNumber.trim()
+        ? s.whatsappNumber.trim().slice(0, 20)
+        : DEFAULT_SETTINGS.whatsappNumber,
+    phoneNumber:
+      typeof s.phoneNumber === 'string' && s.phoneNumber.trim()
+        ? s.phoneNumber.trim().slice(0, 20)
+        : DEFAULT_SETTINGS.phoneNumber,
+    defaultRatePerSqFt:
+      typeof s.defaultRatePerSqFt === 'number' && Number.isFinite(s.defaultRatePerSqFt)
+        ? s.defaultRatePerSqFt
+        : DEFAULT_SETTINGS.defaultRatePerSqFt,
+    contactEmail: sanitizeOptionalText(s.contactEmail, 160),
+    officeHours: sanitizeOptionalText(s.officeHours, 100),
+    heroKicker: sanitizeOptionalText(s.heroKicker, 180),
+    heroHeadline: sanitizeOptionalText(s.heroHeadline, 180),
+    footerTagline: sanitizeOptionalText(s.footerTagline, 240),
+    latitude: lat,
+    longitude: lng,
+    googleMapsUrl: isSafeHttpUrl(mapsUrl) ? mapsUrl : '',
+    locationTitle: sanitizeOptionalText(s.locationTitle, 140),
+    addressText: sanitizeOptionalText(s.addressText, 240) || DEFAULT_SETTINGS.addressText,
+    surveyNumber: sanitizeOptionalText(s.surveyNumber, 80) || DEFAULT_SETTINGS.surveyNumber,
+    sanctionCode: sanitizeOptionalText(s.sanctionCode, 80) || DEFAULT_SETTINGS.sanctionCode,
+    sanctionDate: sanitizeOptionalText(s.sanctionDate, 40) || DEFAULT_SETTINGS.sanctionDate,
+    architect: sanitizeOptionalText(s.architect, 140) || DEFAULT_SETTINGS.architect,
+    ownersText: sanitizeOptionalText(s.ownersText, 200) || DEFAULT_SETTINGS.ownersText,
+    cadPdfUrl: isSafePdfUrl(pdfUrl) ? pdfUrl || DEFAULT_SETTINGS.cadPdfUrl : DEFAULT_SETTINGS.cadPdfUrl,
+    defaultMapTheme: s.defaultMapTheme === 'light' ? 'light' : 'dark',
+    showPrices: s.showPrices !== false,
+    updatedAt: typeof s.updatedAt === 'string' ? s.updatedAt : DEFAULT_SETTINGS.updatedAt,
   };
 }
 
@@ -112,30 +230,7 @@ export function normalizeStore(parsed: unknown): DataStore {
   return {
     users: Array.isArray(p.users) ? p.users : [],
     plots: p.plots && typeof p.plots === 'object' && !Array.isArray(p.plots) ? p.plots : {},
-    settings:
-      p.settings && typeof p.settings === 'object'
-        ? {
-            projectName:
-              typeof p.settings.projectName === 'string' && p.settings.projectName.trim()
-                ? p.settings.projectName
-                : DEFAULT_SETTINGS.projectName,
-            whatsappNumber:
-              typeof p.settings.whatsappNumber === 'string' && p.settings.whatsappNumber.trim()
-                ? p.settings.whatsappNumber
-                : DEFAULT_SETTINGS.whatsappNumber,
-            phoneNumber:
-              typeof p.settings.phoneNumber === 'string' && p.settings.phoneNumber.trim()
-                ? p.settings.phoneNumber
-                : DEFAULT_SETTINGS.phoneNumber,
-            defaultRatePerSqFt:
-              typeof p.settings.defaultRatePerSqFt === 'number' &&
-              Number.isFinite(p.settings.defaultRatePerSqFt)
-                ? p.settings.defaultRatePerSqFt
-                : DEFAULT_SETTINGS.defaultRatePerSqFt,
-            updatedAt:
-              typeof p.settings.updatedAt === 'string' ? p.settings.updatedAt : DEFAULT_SETTINGS.updatedAt,
-          }
-        : { ...DEFAULT_SETTINGS },
+    settings: normalizeSettings(p.settings),
     inquiries: Array.isArray(p.inquiries) ? p.inquiries : [],
   };
 }
@@ -144,6 +239,118 @@ function getEnvOwnerConfig(): { username: string; password: string; enabled: boo
   const username = (process.env.ADMIN_USERNAME || '').trim().toLowerCase();
   const password = process.env.ADMIN_PASSWORD || '';
   return { username, password, enabled: Boolean(username && password) };
+}
+
+function getGhlConfig(): {
+  enabled: boolean;
+  apiKey: string;
+  locationId: string;
+  baseUrl: string;
+  defaultTags: string[];
+} {
+  const apiKey = (process.env.GHL_API_KEY || '').trim();
+  const locationId = (process.env.GHL_LOCATION_ID || '').trim();
+  const rawBase = (process.env.GHL_BASE_URL || 'https://services.leadconnectorhq.com').trim();
+  let baseUrl = 'https://services.leadconnectorhq.com';
+  try {
+    const parsed = new URL(rawBase);
+    if (parsed.protocol === 'https:' && ALLOWED_GHL_HOSTS.has(parsed.hostname.toLowerCase())) {
+      baseUrl = `https://${parsed.hostname.toLowerCase()}`;
+    }
+  } catch {
+    baseUrl = 'https://services.leadconnectorhq.com';
+  }
+  const defaultTags = (process.env.GHL_DEFAULT_TAGS || 'website-lead')
+    .split(',')
+    .map((tag) => tag.trim().toLowerCase().replace(/[^a-z0-9\-_ ]/g, '').slice(0, 40))
+    .filter(Boolean)
+    .slice(0, 8);
+  return {
+    enabled: Boolean(apiKey && locationId),
+    apiKey,
+    locationId,
+    baseUrl,
+    defaultTags,
+  };
+}
+
+async function syncInquiryToGhl(
+  record: StoredInquiry,
+  projectName: string,
+  surveyNumber?: string
+): Promise<{ status: GhlSyncStatus; contactId?: string }> {
+  const ghl = getGhlConfig();
+  if (!ghl.enabled) {
+    return { status: 'not_configured' };
+  }
+
+  const nameParts = record.name.trim().split(/\s+/);
+  const firstName = nameParts[0] || record.name;
+  const lastName = nameParts.length > 1 ? nameParts.slice(1).join(' ') : undefined;
+  const plotTag = `plot-${record.plotNumber.toLowerCase().replace(/[^a-z0-9\-]/g, '')}`;
+  const tags = Array.from(new Set([...ghl.defaultTags, plotTag].filter(Boolean)));
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 7000);
+  try {
+    const payload: Record<string, unknown> = {
+      locationId: ghl.locationId,
+      firstName,
+      lastName,
+      name: record.name,
+      phone: record.phone,
+      source: `${projectName} Website`,
+      tags,
+    };
+    if (record.email) payload.email = record.email;
+
+    const upsertRes = await fetch(`${ghl.baseUrl}/contacts/upsert`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${ghl.apiKey}`,
+        Version: '2021-07-28',
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify(payload),
+      signal: controller.signal,
+    });
+
+    if (!upsertRes.ok) {
+      return { status: 'failed' };
+    }
+
+    const upsertData = (await upsertRes.json()) as { contact?: { id?: string } };
+    const contactId = typeof upsertData?.contact?.id === 'string' ? upsertData.contact.id : undefined;
+
+    if (contactId) {
+      const noteLines = [
+        `Inquiry from ${projectName}${surveyNumber ? ` (${surveyNumber})` : ''}`,
+        `Plot: ${record.plotNumber}`,
+        `Language: ${record.language === 'mr' ? 'Marathi' : 'English'}`,
+      ];
+      if (record.preferredDate) noteLines.push(`Preferred Visit Date: ${record.preferredDate}`);
+      if (record.message) noteLines.push(`Buyer Note: ${record.message}`);
+
+      await fetch(`${ghl.baseUrl}/contacts/${encodeURIComponent(contactId)}/notes`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${ghl.apiKey}`,
+          Version: '2021-07-28',
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({ body: noteLines.join('\n') }),
+        signal: controller.signal,
+      }).catch(() => undefined);
+    }
+
+    return { status: 'synced', contactId };
+  } catch {
+    return { status: 'failed' };
+  } finally {
+    clearTimeout(timeout);
+  }
 }
 
 // ---- Password Hashing & Token Helpers ----
@@ -386,9 +593,13 @@ export async function handleApiRequest(
         preferredDate: preferredDate ? preferredDate.slice(0, 32) : undefined,
         message: message ? message.slice(0, 1000) : undefined,
         language,
+        ghlSyncStatus: 'not_configured',
         createdAt: new Date(nowMs).toISOString(),
         createdAtMillis: nowMs,
       };
+      const ghlResult = await syncInquiryToGhl(record, store.settings.projectName, store.settings.surveyNumber);
+      record.ghlSyncStatus = ghlResult.status;
+      if (ghlResult.contactId) record.ghlContactId = ghlResult.contactId;
       store.inquiries.unshift(record);
       if (store.inquiries.length > MAX_INQUIRIES) {
         store.inquiries.length = MAX_INQUIRIES;
@@ -544,10 +755,22 @@ export async function handleApiRequest(
       if (!Number.isFinite(ratePerSqFt) || ratePerSqFt < 0 || ratePerSqFt > 1000000) {
         return json(400, { error: 'Rate must be a valid number between 0 and 1,000,000.' });
       }
+      const existingPlot = store.plots[plotId];
+      let color: string | undefined = existingPlot?.color;
+      if (body.color === null || body.color === '') {
+        color = undefined;
+      } else if (typeof body.color === 'string') {
+        const trimmedColor = body.color.trim().toLowerCase();
+        if (!HEX_COLOR_RE.test(trimmedColor)) {
+          return json(400, { error: 'Plot color must be a valid 6-digit hex code.' });
+        }
+        color = trimmedColor;
+      }
       const record: StoredPlotRecord = {
         plotId,
         status: status as PlotStatus,
         ratePerSqFt,
+        color,
         notes,
         updatedAt: new Date().toISOString(),
       };
@@ -559,10 +782,15 @@ export async function handleApiRequest(
     if (method === 'PUT' && pathname === '/api/settings') {
       const body = await readJsonBody(req);
       if (!body) return json(400, { error: 'Invalid request body.' });
-      const projectName = typeof body.projectName === 'string' ? body.projectName.trim().slice(0, 100) : '';
-      const whatsappNumber = typeof body.whatsappNumber === 'string' ? body.whatsappNumber.trim().slice(0, 20) : '';
-      const phoneNumber = typeof body.phoneNumber === 'string' ? body.phoneNumber.trim().slice(0, 20) : '';
+      const projectName = sanitizeOptionalText(body.projectName, 100);
+      const whatsappNumber = sanitizeOptionalText(body.whatsappNumber, 20);
+      const phoneNumber = sanitizeOptionalText(body.phoneNumber, 20);
       const defaultRatePerSqFt = Number(body.defaultRatePerSqFt);
+      const latitude = body.latitude === undefined ? store.settings.latitude : Number(body.latitude);
+      const longitude = body.longitude === undefined ? store.settings.longitude : Number(body.longitude);
+      const googleMapsUrl = sanitizeOptionalText(body.googleMapsUrl, 500);
+      const cadPdfUrl = sanitizeOptionalText(body.cadPdfUrl, 500);
+
       if (projectName.length < 2) return json(400, { error: 'Project name must be at least 2 characters.' });
       if (whatsappNumber.length < 10 || phoneNumber.length < 10) {
         return json(400, { error: 'Please provide valid WhatsApp and phone numbers.' });
@@ -570,11 +798,42 @@ export async function handleApiRequest(
       if (!Number.isFinite(defaultRatePerSqFt) || defaultRatePerSqFt < 0 || defaultRatePerSqFt > 1000000) {
         return json(400, { error: 'Invalid default rate.' });
       }
+      if (!Number.isFinite(latitude) || latitude < -90 || latitude > 90) {
+        return json(400, { error: 'Latitude must be between -90 and 90.' });
+      }
+      if (!Number.isFinite(longitude) || longitude < -180 || longitude > 180) {
+        return json(400, { error: 'Longitude must be between -180 and 180.' });
+      }
+      if (!isSafeHttpUrl(googleMapsUrl)) {
+        return json(400, { error: 'Google Maps URL must start with https:// or http://.' });
+      }
+      if (!isSafePdfUrl(cadPdfUrl)) {
+        return json(400, { error: 'CAD PDF URL must be a relative path or start with https:// or http://.' });
+      }
+
       store.settings = {
         projectName,
         whatsappNumber,
         phoneNumber,
         defaultRatePerSqFt,
+        contactEmail: sanitizeOptionalText(body.contactEmail, 160),
+        officeHours: sanitizeOptionalText(body.officeHours, 100),
+        heroKicker: sanitizeOptionalText(body.heroKicker, 180),
+        heroHeadline: sanitizeOptionalText(body.heroHeadline, 180),
+        footerTagline: sanitizeOptionalText(body.footerTagline, 240),
+        latitude,
+        longitude,
+        googleMapsUrl,
+        locationTitle: sanitizeOptionalText(body.locationTitle, 140),
+        addressText: sanitizeOptionalText(body.addressText, 240),
+        surveyNumber: sanitizeOptionalText(body.surveyNumber, 80),
+        sanctionCode: sanitizeOptionalText(body.sanctionCode, 80),
+        sanctionDate: sanitizeOptionalText(body.sanctionDate, 40),
+        architect: sanitizeOptionalText(body.architect, 140),
+        ownersText: sanitizeOptionalText(body.ownersText, 200),
+        cadPdfUrl: cadPdfUrl || DEFAULT_SETTINGS.cadPdfUrl,
+        defaultMapTheme: body.defaultMapTheme === 'light' ? 'light' : 'dark',
+        showPrices: typeof body.showPrices === 'boolean' ? body.showPrices : store.settings.showPrices !== false,
         updatedAt: new Date().toISOString(),
       };
       await adapter.save(store);
@@ -582,7 +841,7 @@ export async function handleApiRequest(
     }
 
     if (method === 'GET' && pathname === '/api/inquiries') {
-      return json(200, { inquiries: store.inquiries });
+      return json(200, { inquiries: store.inquiries, ghlConfigured: getGhlConfig().enabled });
     }
 
     if (method === 'DELETE' && pathname.startsWith('/api/inquiries/')) {

@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { Compass, Image, MapPin, Minus, Plus, RotateCcw } from 'lucide-react';
+import { Compass, Image, MapPin, Minus, Pause, Play, Plus, RotateCcw } from 'lucide-react';
 import { CameraHandle, Masterplan3D } from './Masterplan3D';
 import { InfoDrawerTab, MapTheme, MergedPlot, PlotStatus } from '../types';
 import { useApp } from '../context/AppContext';
@@ -28,6 +28,7 @@ export function InteractiveMapStage({
   const [viewMode, setViewMode] = useState<'3d' | '2d'>('3d');
   const [statusFilter, setStatusFilter] = useState<PlotStatus | 'all'>('all');
   const [showOverlay, setShowOverlay] = useState(true);
+  const [autoOrbit, setAutoOrbit] = useState(false);
   const [telemetry, setTelemetry] = useState({ azimuthDeg: 0, zoomPct: 100 });
   const internalCamRef = useRef<CameraHandle | null>(null);
 
@@ -39,9 +40,19 @@ export function InteractiveMapStage({
     activeCamRef.current?.setViewMode(mode);
   };
 
+  const handleToggleAutoOrbit = () => {
+    setAutoOrbit((prev) => {
+      const next = !prev;
+      activeCamRef.current?.setAutoRotate(next);
+      return next;
+    });
+  };
+
   const handleResetAll = () => {
     setStatusFilter('all');
     setShowOverlay(true);
+    setAutoOrbit(false);
+    activeCamRef.current?.setAutoRotate(false);
     activeCamRef.current?.resetAll();
   };
 
@@ -114,6 +125,20 @@ export function InteractiveMapStage({
             {t.mapSection.view2d}
           </button>
         </div>
+
+        <button
+          type="button"
+          onClick={handleToggleAutoOrbit}
+          title={autoOrbit ? 'Pause Auto-Orbit' : 'Auto-Orbit'}
+          className={`flex items-center gap-1.5 px-3 py-2 rounded-lg border text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+            autoOrbit
+              ? 'bg-emerald-500 text-slate-950 border-emerald-500'
+              : `${hudSurface} hover:border-emerald-500/70`
+          }`}
+        >
+          {autoOrbit ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5 text-emerald-500" />}
+          <span className="hidden sm:inline">Orbit</span>
+        </button>
       </div>
 
       {/* Bottom-Left HUD: Live Plot Status Card + Overlay Switch + Clickable Filters */}

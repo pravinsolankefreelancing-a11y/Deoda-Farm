@@ -20,8 +20,10 @@ import {
   buildGoogleMapsUrl,
   buildTelUrl,
   buildWhatsappPinUrl,
+  formatCoordinatesLabel,
   formatINR,
   formatNumber,
+  isSafeAssetOrHttpUrl,
 } from '../utils/formatters';
 
 interface InfoDrawerModalProps {
@@ -39,6 +41,7 @@ export function InfoDrawerModal({
 }: InfoDrawerModalProps) {
   const { lang, plots, settings } = useApp();
   const t = getT(lang);
+  const showPrices = settings.showPrices !== false;
 
   const [galleryCat, setGalleryCat] = useState<'all' | 'masterplan' | 'infrastructure' | 'amenities'>('all');
   const [lightboxSrc, setLightboxSrc] = useState<{ src: string; title: string } | null>(null);
@@ -178,15 +181,19 @@ export function InfoDrawerModal({
           {activeTab === 'location' && (
             <div className="space-y-6">
               <div>
-                <h3 className="text-xl font-bold text-white font-display">{t.location.title}</h3>
-                <p className="text-sm text-slate-400 mt-0.5">{t.location.subtitle}</p>
+                <h3 className="text-xl font-bold text-white font-display">
+                  {settings.locationTitle?.trim() || t.location.title}
+                </h3>
+                <p className="text-sm text-slate-400 mt-0.5">
+                  {settings.addressText?.trim() || t.location.subtitle}
+                </p>
               </div>
 
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
                 <div className="lg:col-span-7 rounded-xl overflow-hidden border border-slate-800 bg-slate-900 min-h-[280px]">
                   <iframe
-                    title="Dewada Green Site Map"
-                    src={buildGoogleMapsEmbedUrl()}
+                    title={`${settings.projectName} Site Map`}
+                    src={buildGoogleMapsEmbedUrl(settings)}
                     className="w-full h-full min-h-[280px] border-0"
                     loading="lazy"
                     referrerPolicy="no-referrer-when-downgrade"
@@ -209,7 +216,7 @@ export function InfoDrawerModal({
                     <div className="p-3.5 rounded-xl bg-[#0b1326] border border-slate-800">
                       <div className="text-[11px] text-slate-400">{t.location.gpsLabel}</div>
                       <div className="text-xs font-semibold text-emerald-400 font-mono-num mt-1">
-                        {PROJECT_META.gps.label}
+                        {formatCoordinatesLabel(settings.latitude, settings.longitude)}
                       </div>
                     </div>
                   </div>
@@ -238,7 +245,7 @@ export function InfoDrawerModal({
 
                   <div className="grid grid-cols-2 gap-2.5">
                     <a
-                      href={buildGoogleMapsUrl()}
+                      href={buildGoogleMapsUrl(settings)}
                       target="_blank"
                       rel="noreferrer"
                       className="flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-xs transition-colors"
@@ -247,7 +254,7 @@ export function InfoDrawerModal({
                       <span>{t.location.openMapsBtn}</span>
                     </a>
                     <a
-                      href={buildWhatsappPinUrl(settings.whatsappNumber, settings.projectName, lang)}
+                      href={buildWhatsappPinUrl(settings.whatsappNumber, settings.projectName, lang, settings)}
                       target="_blank"
                       rel="noreferrer"
                       className="flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-lg border border-slate-700 hover:border-slate-500 bg-slate-900 text-white font-semibold text-xs transition-colors"
@@ -263,7 +270,11 @@ export function InfoDrawerModal({
                       <span>{t.location.callNowBtn}</span>
                     </a>
                     <a
-                      href={PROJECT_META.cadPdfUrl}
+                      href={
+                        isSafeAssetOrHttpUrl(settings.cadPdfUrl)
+                          ? settings.cadPdfUrl!.trim()
+                          : PROJECT_META.cadPdfUrl
+                      }
                       target="_blank"
                       rel="noreferrer"
                       className="flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-lg border border-slate-700 hover:border-slate-500 bg-slate-900 text-white font-semibold text-xs transition-colors"
@@ -321,13 +332,13 @@ export function InfoDrawerModal({
                       <th className="px-4 py-3 font-semibold text-right">{t.schedule.colRoad}</th>
                       <th className="px-4 py-3 font-semibold">{t.schedule.colFacing}</th>
                       <th className="px-4 py-3 font-semibold">{t.schedule.colStatus}</th>
-                      <th className="px-4 py-3 font-semibold text-right">{t.schedule.colEst}</th>
+                      {showPrices && <th className="px-4 py-3 font-semibold text-right">{t.schedule.colEst}</th>}
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-800/70">
                     {filteredPlots.length === 0 ? (
                       <tr>
-                        <td colSpan={8} className="px-4 py-8 text-center text-slate-500">
+                        <td colSpan={showPrices ? 8 : 7} className="px-4 py-8 text-center text-slate-500">
                           {t.schedule.noResults}
                         </td>
                       </tr>
@@ -342,7 +353,16 @@ export function InfoDrawerModal({
                           className="hover:bg-slate-800/50 cursor-pointer transition-colors"
                         >
                           <td className="px-4 py-2.5 font-mono-num font-bold text-white">
-                            {p.plotNumber}
+                            <span className="inline-flex items-center gap-2">
+                              {p.color && (
+                                <span
+                                  className="w-2.5 h-2.5 rounded-sm shrink-0"
+                                  style={{ backgroundColor: p.color }}
+                                  aria-hidden="true"
+                                />
+                              )}
+                              <span>{p.plotNumber}</span>
+                            </span>
                             {p.isCorner && (
                               <span className="ml-2 text-[10px] font-normal text-amber-400">
                                 {lang === 'mr' ? 'कॉर्नर' : 'Corner'}
@@ -371,9 +391,11 @@ export function InfoDrawerModal({
                           >
                             {t.status[p.status]}
                           </td>
-                          <td className="px-4 py-2.5 text-right text-slate-100 font-mono-num font-medium">
-                            {formatINR(p.estimatedPriceINR, lang)}
-                          </td>
+                          {showPrices && (
+                            <td className="px-4 py-2.5 text-right text-slate-100 font-mono-num font-medium">
+                              {formatINR(p.estimatedPriceINR, lang)}
+                            </td>
+                          )}
                         </tr>
                       ))
                     )}
