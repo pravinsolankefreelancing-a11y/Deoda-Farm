@@ -1,0 +1,6 @@
+{
+  "name": "Dewada Green",
+  "description": "Interactive 3D residential plot masterplan and live inventory platform for Dewada Green, Gut No. 18 (pt), Village Etkheda, Paithan Road, Aurangabad.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

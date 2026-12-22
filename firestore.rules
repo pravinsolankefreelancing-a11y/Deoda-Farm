@@ -1,0 +1,147 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---- Hardened Helper Primitives ----
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidEmailDocId(id) {
+      return id is string && id.size() >= 5 && id.size() <= 160
+        && id.matches('^[a-z0-9._%+\\-]+@[a-z0-9.\\-]+\\.[a-z]{2,}$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function hasVerifiedEmail() {
+      return isSignedIn() && request.auth.token.email_verified == true && request.auth.token.email is string;
+    }
+
+    function isDeveloper() {
+      return hasVerifiedEmail()
+        && request.auth.token.email.lower() == 'pravinsolanke.freelancing@gmail.com';
+    }
+
+    function isInitialCompanyAdmin() {
+      return hasVerifiedEmail()
+        && request.auth.token.email.lower() == 'ddangewar@gmail.com';
+    }
+
+    function isDynamicCompanyAdmin() {
+      return hasVerifiedEmail()
+        && exists(/databases/$(database)/documents/admin_emails/$(request.auth.token.email.lower()));
+    }
+
+    function isAdmin() {
+      return isDeveloper() || isInitialCompanyAdmin() || isDynamicCompanyAdmin();
+    }
+
+    // ---- Validation Blueprints ----
+    function isValidPlotRecord(data) {
+      return data.keys().hasAll(['plotId', 'status', 'ratePerSqFt', 'updatedAt'])
+        && data.keys().hasOnly(['plotId', 'status', 'ratePerSqFt', 'notes', 'updatedAt'])
+        && data.plotId is string && data.plotId.size() >= 1 && data.plotId.size() <= 16
+        && data.plotId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.status is string && data.status in ['available', 'booked', 'sold']
+        && data.ratePerSqFt is number && data.ratePerSqFt >= 0 && data.ratePerSqFt <= 1000000
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 500))
+        && data.updatedAt == request.time;
+    }
+
+    function isValidProjectSettings(data) {
+      return data.keys().hasAll(['projectName', 'whatsappNumber', 'phoneNumber', 'updatedAt'])
+        && data.keys().hasOnly(['projectName', 'whatsappNumber', 'phoneNumber', 'defaultRatePerSqFt', 'updatedAt'])
+        && data.projectName is string && data.projectName.size() >= 2 && data.projectName.size() <= 100
+        && data.whatsappNumber is string && data.whatsappNumber.size() >= 10 && data.whatsappNumber.size() <= 20
+        && data.phoneNumber is string && data.phoneNumber.size() >= 10 && data.phoneNumber.size() <= 20
+        && (!('defaultRatePerSqFt' in data) || (data.defaultRatePerSqFt is number && data.defaultRatePerSqFt >= 0 && data.defaultRatePerSqFt <= 1000000))
+        && data.updatedAt == request.time;
+    }
+
+    function isValidBuyerInquiry(data) {
+      return data.keys().hasAll(['plotId', 'plotNumber', 'name', 'phone', 'language', 'createdAt'])
+        && data.keys().hasOnly(['plotId', 'plotNumber', 'name', 'phone', 'email', 'preferredDate', 'message', 'language', 'createdAt'])
+        && data.plotId is string && data.plotId.size() >= 1 && data.plotId.size() <= 16
+        && data.plotId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.plotNumber is string && data.plotNumber.size() >= 1 && data.plotNumber.size() <= 16
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 120
+        && data.phone is string && data.phone.size() >= 7 && data.phone.size() <= 20
+        && (!('email' in data) || (data.email is string && data.email.size() <= 160))
+        && (!('preferredDate' in data) || (data.preferredDate is string && data.preferredDate.size() <= 32))
+        && (!('message' in data) || (data.message is string && data.message.size() <= 1000))
+        && data.language is string && data.language in ['en', 'mr']
+        && data.createdAt == request.time;
+    }
+
+    function isValidAdminEmailRecord(data) {
+      return data.keys().hasAll(['email', 'addedBy', 'createdAt'])
+        && data.keys().hasOnly(['email', 'label', 'addedBy', 'createdAt'])
+        && data.email is string && data.email.size() >= 5 && data.email.size() <= 160
+        && data.email.matches('^[a-z0-9._%+\\-]+@[a-z0-9.\\-]+\\.[a-z]{2,}$')
+        && (!('label' in data) || (data.label is string && data.label.size() <= 100))
+        && data.addedBy is string && data.addedBy == request.auth.token.email.lower()
+        && data.createdAt == request.time;
+    }
+
+    // ---- Startup connectivity probe ----
+    match /test/connection {
+      allow get: if true;
+    }
+
+    // ---- Developer-Managed Company Admin Allowlist ----
+    match /admin_emails/{emailId} {
+      allow get: if isValidEmailDocId(emailId)
+        && (isDeveloper() || (hasVerifiedEmail() && emailId == request.auth.token.email.lower()));
+      allow list: if isDeveloper();
+      allow create: if isDeveloper() && isValidEmailDocId(emailId)
+        && isValidAdminEmailRecord(incoming())
+        && incoming().email == emailId;
+      allow update: if false;
+      allow delete: if isDeveloper() && isValidEmailDocId(emailId);
+    }
+
+    // ---- Public Plot Inventory (Admin-Only Writes) ----
+    match /plots/{plotId} {
+      allow get: if isValidId(plotId);
+      allow list: if true;
+      allow create: if isAdmin() && isValidId(plotId) && isValidPlotRecord(incoming()) && incoming().plotId == plotId;
+      allow update: if isAdmin() && isValidId(plotId) && isValidPlotRecord(incoming())
+        && incoming().plotId == existing().plotId
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'ratePerSqFt', 'notes', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(plotId);
+    }
+
+    // ---- Project Contact Settings (Public Read, Admin-Only Write) ----
+    match /settings/{settingId} {
+      allow get: if isValidId(settingId) && settingId == 'main';
+      allow create: if isAdmin() && isValidId(settingId) && settingId == 'main' && isValidProjectSettings(incoming());
+      allow update: if isAdmin() && isValidId(settingId) && settingId == 'main' && isValidProjectSettings(incoming())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['projectName', 'whatsappNumber', 'phoneNumber', 'defaultRatePerSqFt', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // ---- Buyer Inquiries (Public Write-Only, Admin Read/Delete) ----
+    match /inquiries/{inquiryId} {
+      allow get: if isAdmin() && isValidId(inquiryId);
+      allow list: if isAdmin();
+      allow create: if isValidId(inquiryId) && isValidBuyerInquiry(incoming());
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(inquiryId);
+    }
+  }
+}
