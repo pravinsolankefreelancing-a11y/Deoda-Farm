@@ -1,9 +1,11 @@
 import { FormEvent, useEffect, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowLeft,
   Globe,
   Moon,
   Phone,
+  RefreshCw,
   Search,
   Shield,
   Sun,
@@ -34,7 +36,7 @@ export function LayoutPage({
   onOpenAdmin,
   cameraRef,
 }: LayoutPageProps) {
-  const { lang, toggleLang, plots, settings } = useApp();
+  const { lang, toggleLang, plots, settings, dataError, retryLoadPublicState } = useApp();
   const t = getT(lang);
 
   const [theme, setTheme] = useState<MapTheme>(settings.defaultMapTheme ?? 'dark');
@@ -157,6 +159,28 @@ export function LayoutPage({
           </button>
         </div>
       </header>
+
+      {dataError && (
+        <div
+          role="alert"
+          className="shrink-0 bg-amber-500/15 border-b border-amber-500/40 px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-200"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+            <span className="truncate">{t.hero.dataErrorBanner}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              retryLoadPublicState();
+            }}
+            className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded border border-amber-400/50 hover:bg-amber-500/20 text-amber-100 font-semibold cursor-pointer shrink-0"
+          >
+            <RefreshCw className="w-3 h-3" />
+            <span>{t.hero.retryBtn}</span>
+          </button>
+        </div>
+      )}
 
       {/* Full-Viewport 3D Interactive Masterplan Stage */}
       <div className="flex-1 min-h-0 relative">

@@ -47,6 +47,8 @@ export function AdminPortalModal({
     user,
     authReady,
     needsSetup,
+    setupTokenRequired,
+    setupDisabledInProd,
     isOwner,
     isAdmin,
     login,
@@ -71,6 +73,7 @@ export function AdminPortalModal({
   const [loginUsername, setLoginUsername] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
   const [setupDisplayName, setSetupDisplayName] = useState('');
+  const [setupToken, setSetupToken] = useState('');
   const [signingIn, setSigningIn] = useState(false);
   const [authError, setAuthError] = useState('');
 
@@ -108,6 +111,11 @@ export function AdminPortalModal({
   const [architect, setArchitect] = useState(settings.architect ?? '');
   const [ownersText, setOwnersText] = useState(settings.ownersText ?? '');
   const [cadPdfUrl, setCadPdfUrl] = useState(settings.cadPdfUrl ?? '');
+  const [reraNumber, setReraNumber] = useState(settings.reraNumber ?? '');
+  const [reraQrUrl, setReraQrUrl] = useState(settings.reraQrUrl ?? '');
+  const [reraWebsiteUrl, setReraWebsiteUrl] = useState(
+    settings.reraWebsiteUrl ?? 'https://maharera.maharashtra.gov.in'
+  );
   const [defaultMapTheme, setDefaultMapTheme] = useState<MapTheme>(settings.defaultMapTheme ?? 'dark');
   const [showPrices, setShowPrices] = useState<boolean>(settings.showPrices !== false);
   const [settingsSaved, setSettingsSaved] = useState(false);
@@ -153,6 +161,9 @@ export function AdminPortalModal({
     setArchitect(settings.architect ?? '');
     setOwnersText(settings.ownersText ?? '');
     setCadPdfUrl(settings.cadPdfUrl ?? '');
+    setReraNumber(settings.reraNumber ?? '');
+    setReraQrUrl(settings.reraQrUrl ?? '');
+    setReraWebsiteUrl(settings.reraWebsiteUrl ?? 'https://maharera.maharashtra.gov.in');
     setDefaultMapTheme(settings.defaultMapTheme ?? 'dark');
     setShowPrices(settings.showPrices !== false);
     setLegendDraft(settings.colorLegend ?? {});
@@ -192,15 +203,30 @@ export function AdminPortalModal({
       setAuthError(needsSetup ? t.admin.invalidUsername : t.admin.loginErr);
       return;
     }
-    if (loginPassword.length < 6) {
-      setAuthError(needsSetup ? t.admin.invalidPassword : t.admin.loginErr);
+    if (needsSetup) {
+      if (loginPassword.length < 10) {
+        setAuthError(t.admin.invalidPassword);
+        return;
+      }
+      if (setupTokenRequired && !setupToken.trim()) {
+        setAuthError(t.admin.setupTokenPlaceholder);
+        return;
+      }
+    } else if (loginPassword.length < 1) {
+      setAuthError(t.admin.loginErr);
       return;
     }
     setSigningIn(true);
     try {
       if (needsSetup) {
-        await setupOwner(uname, loginPassword, setupDisplayName.trim() || undefined);
+        await setupOwner(
+          uname,
+          loginPassword,
+          setupDisplayName.trim() || undefined,
+          setupToken.trim() || undefined
+        );
         setSetupDisplayName('');
+        setSetupToken('');
       } else {
         await login(uname, loginPassword);
       }
@@ -301,6 +327,9 @@ export function AdminPortalModal({
         architect,
         ownersText,
         cadPdfUrl,
+        reraNumber,
+        reraQrUrl,
+        reraWebsiteUrl,
         defaultMapTheme,
         showPrices,
         colorLegend: legendDraft,
@@ -345,7 +374,7 @@ export function AdminPortalModal({
       setUserErr(t.admin.invalidUsername);
       return;
     }
-    if (newPassword.length < 6) {
+    if (newPassword.length < 10) {
       setUserErr(t.admin.invalidPassword);
       return;
     }
@@ -384,7 +413,7 @@ export function AdminPortalModal({
 
   const handleResetPassword = async (targetId: string) => {
     setUserErr('');
-    if (resetPasswordVal.length < 6) {
+    if (resetPasswordVal.length < 10) {
       setUserErr(t.admin.invalidPassword);
       return;
     }
@@ -418,7 +447,7 @@ export function AdminPortalModal({
     e.preventDefault();
     setPwdErr('');
     setPwdMsg('');
-    if (nextPwd.length < 6) {
+    if (nextPwd.length < 10) {
       setPwdErr(t.admin.invalidPassword);
       return;
     }
@@ -527,6 +556,10 @@ export function AdminPortalModal({
 
             {!authReady ? (
               <div className="text-center text-xs text-slate-400 py-4">Loading...</div>
+            ) : needsSetup && setupDisabledInProd ? (
+              <p className="text-xs text-amber-200 bg-amber-500/10 border border-amber-500/30 rounded-lg px-3.5 py-3 leading-relaxed">
+                {t.admin.setupDisabledProdMsg}
+              </p>
             ) : (
               <form onSubmit={handleAuthSubmit} className="space-y-3.5">
                 <div>
@@ -556,6 +589,21 @@ export function AdminPortalModal({
                   </div>
                 )}
 
+                {needsSetup && setupTokenRequired && (
+                  <div>
+                    <label className="block text-xs text-slate-400 mb-1">{t.admin.setupTokenLabel}</label>
+                    <input
+                      type="password"
+                      required
+                      value={setupToken}
+                      onChange={(e) => setSetupToken(e.target.value)}
+                      placeholder={t.admin.setupTokenPlaceholder}
+                      autoComplete="off"
+                      className="w-full px-3.5 py-2.5 rounded-lg bg-[#04070f] border border-slate-700 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+                    />
+                  </div>
+                )}
+
                 <div>
                   <label className="block text-xs text-slate-400 mb-1">{t.admin.passwordLabel}</label>
                   <input
@@ -564,7 +612,7 @@ export function AdminPortalModal({
                     autoComplete={needsSetup ? 'new-password' : 'current-password'}
                     value={loginPassword}
                     onChange={(e) => setLoginPassword(e.target.value)}
-                    placeholder={t.admin.passwordPlaceholder}
+                    placeholder={needsSetup ? t.admin.passwordPlaceholder : '••••••••••'}
                     className="w-full px-3.5 py-2.5 rounded-lg bg-[#04070f] border border-slate-700 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
                   />
                 </div>
@@ -926,15 +974,21 @@ export function AdminPortalModal({
                     const syncLabel =
                       inq.ghlSyncStatus === 'synced'
                         ? t.admin.ghlSynced
-                        : inq.ghlSyncStatus === 'failed'
-                          ? t.admin.ghlFailed
-                          : t.admin.ghlLocal;
+                        : inq.ghlSyncStatus === 'partial'
+                          ? t.admin.ghlPartial
+                          : inq.ghlSyncStatus === 'pending'
+                            ? t.admin.ghlPending
+                            : inq.ghlSyncStatus === 'failed'
+                              ? t.admin.ghlFailed
+                              : t.admin.ghlLocal;
                     const syncColor =
                       inq.ghlSyncStatus === 'synced'
                         ? 'text-emerald-400'
-                        : inq.ghlSyncStatus === 'failed'
-                          ? 'text-rose-400'
-                          : 'text-slate-500';
+                        : inq.ghlSyncStatus === 'partial' || inq.ghlSyncStatus === 'pending'
+                          ? 'text-amber-400'
+                          : inq.ghlSyncStatus === 'failed'
+                            ? 'text-rose-400'
+                            : 'text-slate-500';
                     return (
                     <div
                       key={inq.id}
@@ -1262,6 +1316,44 @@ export function AdminPortalModal({
                       className="w-full px-3.5 py-2.5 rounded-lg bg-[#04070f] border border-slate-700 text-sm text-white font-mono-num focus:outline-none focus:border-emerald-500"
                     />
                   </div>
+                  <div className="pt-4 border-t border-slate-800/80 space-y-3">
+                    <h4 className="text-xs font-semibold text-emerald-400">{t.admin.settingsGroupRera}</h4>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                      <div>
+                        <label className="block text-xs text-slate-400 mb-1.5">{t.admin.settingsReraNumber}</label>
+                        <input
+                          type="text"
+                          maxLength={80}
+                          value={reraNumber}
+                          onChange={(e) => setReraNumber(e.target.value)}
+                          placeholder="e.g. P5150000XXXX"
+                          className="w-full px-3.5 py-2.5 rounded-lg bg-[#04070f] border border-slate-700 text-sm text-white font-mono-num placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs text-slate-400 mb-1.5">{t.admin.settingsReraQrUrl}</label>
+                        <input
+                          type="text"
+                          maxLength={500}
+                          value={reraQrUrl}
+                          onChange={(e) => setReraQrUrl(e.target.value)}
+                          placeholder="https://... or /assets/..."
+                          className="w-full px-3.5 py-2.5 rounded-lg bg-[#04070f] border border-slate-700 text-sm text-white font-mono-num placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs text-slate-400 mb-1.5">{t.admin.settingsReraWebsiteUrl}</label>
+                        <input
+                          type="url"
+                          maxLength={500}
+                          value={reraWebsiteUrl}
+                          onChange={(e) => setReraWebsiteUrl(e.target.value)}
+                          placeholder="https://maharera.maharashtra.gov.in"
+                          className="w-full px-3.5 py-2.5 rounded-lg bg-[#04070f] border border-slate-700 text-sm text-white font-mono-num placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+                        />
+                      </div>
+                    </div>
+                  </div>
                 </div>
 
                 {settingsErr && <p className="text-xs text-rose-400">{settingsErr}</p>}
@@ -1310,7 +1402,7 @@ export function AdminPortalModal({
                       value={newPassword}
                       onChange={(e) => setNewPassword(e.target.value)}
                       placeholder={t.admin.passwordPlaceholder}
-                      minLength={6}
+                      minLength={10}
                       className="w-full px-3 py-2.5 rounded-lg bg-[#04070f] border border-slate-700 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
                     />
                     <input
@@ -1489,7 +1581,7 @@ export function AdminPortalModal({
                       <input
                         type="password"
                         required
-                        minLength={6}
+                        minLength={10}
                         autoComplete="new-password"
                         value={nextPwd}
                         onChange={(e) => setNextPwd(e.target.value)}

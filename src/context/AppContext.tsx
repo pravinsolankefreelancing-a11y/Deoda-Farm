@@ -20,12 +20,13 @@ async function apiRequest<T>(
   const { token, headers, ...rest } = options;
   const finalHeaders: Record<string, string> = {
     'Content-Type': 'application/json',
+    'X-Requested-With': 'DewadaGreen',
     ...((headers as Record<string, string>) || {}),
   };
   if (token) {
     finalHeaders.Authorization = `Bearer ${token}`;
   }
-  const res = await fetch(url, { ...rest, headers: finalHeaders });
+  const res = await fetch(url, { ...rest, credentials: 'include', headers: finalHeaders });
   let data: unknown = null;
   try {
     data = await res.json();
@@ -52,11 +53,18 @@ interface AppContextValue {
   user: AppUserRecord | null;
   authReady: boolean;
   needsSetup: boolean;
+  setupTokenRequired: boolean;
+  setupDisabledInProd: boolean;
   isOwner: boolean;
   isAdmin: boolean;
   login: (username: string, password: string) => Promise<void>;
-  setupOwner: (username: string, password: string, displayName?: string) => Promise<void>;
-  logout: () => void;
+  setupOwner: (
+    username: string,
+    password: string,
+    displayName?: string,
+    setupToken?: string
+  ) => Promise<void>;
+  logout: () => Promise<void>;
   changeMyPassword: (currentPassword: string, newPassword: string) => Promise<void>;
   updatePlot: (
     plotId: string,
@@ -71,6 +79,7 @@ interface AppContextValue {
     email?: string;
     preferredDate?: string;
     message?: string;
+    website?: string;
   }) => Promise<void>;
   inquiries: BuyerInquiry[];
   ghlConfigured: boolean;
@@ -89,6 +98,8 @@ interface AppContextValue {
   ) => Promise<void>;
   deleteUser: (id: string) => Promise<void>;
   dataLoaded: boolean;
+  dataError: boolean;
+  retryLoadPublicState: () => Promise<void>;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -103,14 +114,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
   });
 
-  // Bearer token held strictly in React memory (never persisted in localStorage or sessionStorage)
+  // Bearer token held strictly in React memory (HttpOnly cookie provides refresh persistence)
   const [token, setToken] = useState<string | null>(null);
   const [user, setUser] = useState<AppUserRecord | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [needsSetup, setNeedsSetup] = useState(false);
+  const [setupTokenRequired, setSetupTokenRequired] = useState(false);
+  const [setupDisabledInProd, setSetupDisabledInProd] = useState(false);
 
   const [liveMap, setLiveMap] = useState<Record<string, PlotLiveRecord>>({});
   const [dataLoaded, setDataLoaded] = useState(false);
+  const [dataError, setDataError] = useState(false);
   const [settings, setSettings] = useState<ProjectSettings>({
     projectName: PROJECT_META.defaultName,
     whatsappNumber: PROJECT_META.defaultWhatsapp,
@@ -135,6 +149,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
     defaultMapTheme: 'dark',
     showPrices: true,
     colorLegend: {},
+    reraNumber: '',
+    reraQrUrl: '',
+    reraWebsiteUrl: 'https://maharera.maharashtra.gov.in',
   });
   const [inquiries, setInquiries] = useState<BuyerInquiry[]>([]);
   const [ghlConfigured, setGhlConfigured] = useState(false);
@@ -160,7 +177,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (settings.projectName) {
-      document.title = settings.projectName;
+      document.title = `${settings.projectName} — Interactive 3D Residential Plot Masterplan`;
     }
   }, [settings.projectName]);
 
@@ -217,9 +234,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
             s.colorLegend && typeof s.colorLegend === 'object' && !Array.isArray(s.colorLegend)
               ? (s.colorLegend as Record<string, string>)
               : prev.colorLegend ?? {},
+          reraNumber: typeof s.reraNumber === 'string' ? s.reraNumber : prev.reraNumber ?? '',
+          reraQrUrl: typeof s.reraQrUrl === 'string' ? s.reraQrUrl : prev.reraQrUrl ?? '',
+          reraWebsiteUrl:
+            typeof s.reraWebsiteUrl === 'string' && s.reraWebsiteUrl.trim()
+              ? s.reraWebsiteUrl
+              : prev.reraWebsiteUrl ?? 'https://maharera.maharashtra.gov.in',
         }));
       }
+      setDataError(false);
     } catch (err) {
+      setDataError(true);
       console.warn('Public state fetch warning:', err instanceof Error ? err.message : err);
     } finally {
       setDataLoaded(true);
@@ -228,8 +253,26 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const refreshAuthStatus = useCallback(async () => {
     try {
-      const status = await apiRequest<{ needsSetup: boolean }>('/api/auth/status');
+      const status = await apiRequest<{
+        needsSetup: boolean;
+        setupTokenRequired?: boolean;
+        setupDisabledInProd?: boolean;
+      }>('/api/auth/status');
       setNeedsSetup(Boolean(status.needsSetup));
+      setSetupTokenRequired(Boolean(status.setupTokenRequired));
+      setSetupDisabledInProd(Boolean(status.setupDisabledInProd));
+
+      if (!status.needsSetup) {
+        try {
+          const me = await apiRequest<{ user: AppUserRecord }>('/api/auth/me');
+          if (me.user && me.user.active) {
+            setUser(me.user);
+          }
+        } catch {
+          // Not signed in or session expired
+          setUser(null);
+        }
+      }
     } catch {
       setNeedsSetup(false);
     } finally {
@@ -245,8 +288,22 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const isOwner = Boolean(user && user.role === 'owner' && user.active);
   const isAdmin = Boolean(user && user.active);
 
+  const refreshAdminPlots = useCallback(async () => {
+    if (!isAdmin) return;
+    try {
+      const data = await apiRequest<{ plots: Record<string, PlotLiveRecord> }>('/api/admin/plots', {
+        token,
+      });
+      if (data.plots && typeof data.plots === 'object') {
+        setLiveMap(data.plots);
+      }
+    } catch (err) {
+      console.warn('Admin plots fetch warning:', err instanceof Error ? err.message : err);
+    }
+  }, [token, isAdmin]);
+
   const refreshInquiries = useCallback(async () => {
-    if (!token || !isAdmin) {
+    if (!isAdmin) {
       setInquiries([]);
       return;
     }
@@ -260,7 +317,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [token, isAdmin]);
 
   const refreshUsers = useCallback(async () => {
-    if (!token || !isOwner) {
+    if (!isOwner) {
       setUsers([]);
       return;
     }
@@ -273,20 +330,21 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [token, isOwner]);
 
   useEffect(() => {
-    if (token && isAdmin) {
+    if (isAdmin) {
       refreshInquiries();
+      refreshAdminPlots();
     } else {
       setInquiries([]);
     }
-  }, [token, isAdmin, refreshInquiries]);
+  }, [isAdmin, refreshInquiries, refreshAdminPlots]);
 
   useEffect(() => {
-    if (token && isOwner) {
+    if (isOwner) {
       refreshUsers();
     } else {
       setUsers([]);
     }
-  }, [token, isOwner, refreshUsers]);
+  }, [isOwner, refreshUsers]);
 
   const plots: MergedPlot[] = useMemo(() => {
     return CAD_PLOTS.map((cad) => {
@@ -331,22 +389,32 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setNeedsSetup(false);
   }, []);
 
-  const setupOwner = useCallback(async (username: string, password: string, displayName?: string) => {
-    const res = await apiRequest<{ token: string; user: AppUserRecord }>('/api/auth/setup', {
-      method: 'POST',
-      body: JSON.stringify({ username, password, displayName }),
-    });
-    setToken(res.token);
-    setUser(res.user);
-    setNeedsSetup(false);
-  }, []);
+  const setupOwner = useCallback(
+    async (username: string, password: string, displayName?: string, setupToken?: string) => {
+      const res = await apiRequest<{ token: string; user: AppUserRecord }>('/api/auth/setup', {
+        method: 'POST',
+        body: JSON.stringify({ username, password, displayName, setupToken }),
+      });
+      setToken(res.token);
+      setUser(res.user);
+      setNeedsSetup(false);
+    },
+    []
+  );
 
-  const logout = useCallback(() => {
+  const logout = useCallback(async () => {
+    try {
+      await apiRequest<{ ok: boolean }>('/api/auth/logout', { method: 'POST', token });
+    } catch {
+      // Clear local session state even if network logout fails
+    }
     setToken(null);
     setUser(null);
     setInquiries([]);
     setUsers([]);
-  }, []);
+    // Strip any private notes left in memory after signing out
+    loadPublicState();
+  }, [token, loadPublicState]);
 
   const changeMyPassword = useCallback(
     async (currentPassword: string, newPassword: string) => {
@@ -400,16 +468,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
       email?: string;
       preferredDate?: string;
       message?: string;
+      website?: string;
     }) => {
       await apiRequest<{ ok: boolean }>('/api/inquiries', {
         method: 'POST',
         body: JSON.stringify({ ...input, language: lang }),
       });
-      if (token && isAdmin) {
+      if (isAdmin) {
         refreshInquiries();
       }
     },
-    [lang, token, isAdmin, refreshInquiries]
+    [lang, isAdmin, refreshInquiries]
   );
 
   const removeInquiry = useCallback(
@@ -476,6 +545,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
         user,
         authReady,
         needsSetup,
+        setupTokenRequired,
+        setupDisabledInProd,
         isOwner,
         isAdmin,
         login,
@@ -494,6 +565,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
         updateUser,
         deleteUser,
         dataLoaded,
+        dataError,
+        retryLoadPublicState: loadPublicState,
       }}
     >
       {children}

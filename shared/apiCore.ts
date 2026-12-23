@@ -60,10 +60,13 @@ export interface StoredSettings {
   defaultMapTheme?: 'dark' | 'light';
   showPrices: boolean;
   colorLegend?: Record<string, string>;
+  reraNumber?: string;
+  reraQrUrl?: string;
+  reraWebsiteUrl?: string;
   updatedAt: string;
 }
 
-export type GhlSyncStatus = 'synced' | 'failed' | 'not_configured';
+export type GhlSyncStatus = 'synced' | 'partial' | 'failed' | 'not_configured' | 'pending';
 
 export interface StoredInquiry {
   id: string;
@@ -91,6 +94,16 @@ export interface DataStore {
 export interface StoreAdapter {
   load: () => Promise<DataStore>;
   save: (next: DataStore) => Promise<void>;
+  /** Optional atomic read-modify-write helper for stores that support locking/ETags */
+  mutate?: <T>(fn: (store: DataStore) => Promise<T> | T) => Promise<T>;
+  /** Optional per-inquiry persistence to prevent concurrent overwrites */
+  saveInquiry?: (record: StoredInquiry) => Promise<void>;
+  deleteInquiry?: (id: string) => Promise<boolean>;
+  listInquiries?: () => Promise<StoredInquiry[]>;
+  /** Optional persistent rate-limiter hooks (recommended for serverless) */
+  checkRateLimit?: (key: string, maxAttempts: number, windowMs: number) => Promise<boolean>;
+  recordRateHit?: (key: string, windowMs: number) => Promise<void>;
+  clearRateLimit?: (key: string) => Promise<void>;
   getSigningSecret: () => Promise<string>;
 }
 
@@ -100,17 +113,30 @@ interface SessionPayload {
   role: UserRole;
   source: 'db' | 'env';
   tv: number;
+  envFp?: string;
   iat: number;
   exp: number;
 }
 
 const TOKEN_TTL_SECONDS = 60 * 60 * 12; // 12 hours
-const MAX_INQUIRIES = 2000;
+const SESSION_COOKIE_NAME = 'dewada_session';
+const MAX_INQUIRIES = 5000;
+const MIN_PASSWORD_LENGTH = 10;
 const USERNAME_RE = /^[a-z0-9._%+\-@]{3,120}$/;
-const PLOT_ID_RE = /^[a-zA-Z0-9_-]{1,16}$/;
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+const PHONE_CHARS_RE = /^\+?[\d\s\-()]{7,20}$/;
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const VALID_STATUSES: ReadonlySet<string> = new Set(['available', 'booked', 'sold']);
 const VALID_ROLES: ReadonlySet<string> = new Set(['owner', 'admin']);
+const VALID_PLOT_IDS: ReadonlySet<string> = new Set([
+  '01', '02', '03', '04', '05', '06', '07', '08', '09', '10',
+  '11', '12', '13', '14', '15', '16', '17', '18A', '18B', '19A',
+  '19B', '20', '21', '22', '23', '24', '25', '26', '27', '28',
+  '29', '29A', '30', '31', '32', '33', '34', '35', '36', '37',
+  '38', '39', '40', '41', '42', '43', '44', '45', '46', '47',
+  '48', '49', '50', '51',
+]);
 const ALLOWED_GHL_HOSTS: ReadonlySet<string> = new Set([
   'services.leadconnectorhq.com',
   'rest.gohighlevel.com',
@@ -140,6 +166,9 @@ export const DEFAULT_SETTINGS: StoredSettings = {
   defaultMapTheme: 'dark',
   showPrices: true,
   colorLegend: {},
+  reraNumber: '',
+  reraQrUrl: '',
+  reraWebsiteUrl: 'https://maharera.maharashtra.gov.in',
   updatedAt: new Date().toISOString(),
 };
 
@@ -203,6 +232,8 @@ export function normalizeSettings(raw: unknown): StoredSettings {
     : DEFAULT_SETTINGS.longitude;
   const mapsUrl = sanitizeOptionalText(s.googleMapsUrl, 500);
   const pdfUrl = sanitizeOptionalText(s.cadPdfUrl, 500);
+  const reraQrUrl = sanitizeOptionalText(s.reraQrUrl, 500);
+  const reraWebsiteUrl = sanitizeOptionalText(s.reraWebsiteUrl, 500);
   return {
     projectName:
       typeof s.projectName === 'string' && s.projectName.trim()
@@ -239,6 +270,11 @@ export function normalizeSettings(raw: unknown): StoredSettings {
     defaultMapTheme: s.defaultMapTheme === 'light' ? 'light' : 'dark',
     showPrices: s.showPrices !== false,
     colorLegend: normalizeColorLegend(s.colorLegend),
+    reraNumber: sanitizeOptionalText(s.reraNumber, 80),
+    reraQrUrl: isSafePdfUrl(reraQrUrl) ? reraQrUrl : '',
+    reraWebsiteUrl: isSafeHttpUrl(reraWebsiteUrl)
+      ? reraWebsiteUrl || DEFAULT_SETTINGS.reraWebsiteUrl
+      : DEFAULT_SETTINGS.reraWebsiteUrl,
     updatedAt: typeof s.updatedAt === 'string' ? s.updatedAt : DEFAULT_SETTINGS.updatedAt,
   };
 }
@@ -256,10 +292,43 @@ export function normalizeStore(parsed: unknown): DataStore {
   };
 }
 
-function getEnvOwnerConfig(): { username: string; password: string; enabled: boolean } {
+function getEnvOwnerConfig(): { username: string; password: string; enabled: boolean; fingerprint: string } {
   const username = (process.env.ADMIN_USERNAME || '').trim().toLowerCase();
   const password = process.env.ADMIN_PASSWORD || '';
-  return { username, password, enabled: Boolean(username && password) };
+  const enabled = Boolean(username && password);
+  const fingerprint = enabled
+    ? crypto.createHash('sha256').update(`${username}:${password}`, 'utf8').digest('hex').slice(0, 16)
+    : '';
+  return { username, password, enabled, fingerprint };
+}
+
+function isProductionRuntime(): boolean {
+  return process.env.NODE_ENV === 'production' || process.env.CONTEXT === 'production';
+}
+
+function getSetupToken(): string {
+  return (process.env.SETUP_TOKEN || '').trim();
+}
+
+function isValidPhoneNumber(phone: string): boolean {
+  if (!PHONE_CHARS_RE.test(phone)) return false;
+  const digits = phone.replace(/\D/g, '');
+  return digits.length >= 8 && digits.length <= 15;
+}
+
+function sanitizePublicPlots(plots: Record<string, StoredPlotRecord>): Record<string, Omit<StoredPlotRecord, 'notes'>> {
+  const out: Record<string, Omit<StoredPlotRecord, 'notes'>> = {};
+  for (const [id, rec] of Object.entries(plots)) {
+    if (!VALID_PLOT_IDS.has(id)) continue;
+    out[id] = {
+      plotId: rec.plotId,
+      status: rec.status,
+      ratePerSqFt: rec.ratePerSqFt,
+      color: rec.color,
+      updatedAt: rec.updatedAt,
+    };
+  }
+  return out;
 }
 
 function getGhlConfig(): {
@@ -362,7 +431,7 @@ async function syncInquiryToGhl(
       };
 
       // Explicitly append 'hot' tag so existing matched contacts are always marked hot too.
-      await Promise.allSettled([
+      const [tagResult, noteResult] = await Promise.allSettled([
         fetch(`${ghl.baseUrl}/contacts/${encodeURIComponent(contactId)}/tags`, {
           method: 'POST',
           headers: ghlHeaders,
@@ -376,9 +445,16 @@ async function syncInquiryToGhl(
           signal: controller.signal,
         }),
       ]);
+
+      const tagsOk = tagResult.status === 'fulfilled' && tagResult.value.ok;
+      const noteOk = noteResult.status === 'fulfilled' && noteResult.value.ok;
+      return {
+        status: tagsOk && noteOk ? 'synced' : 'partial',
+        contactId,
+      };
     }
 
-    return { status: 'synced', contactId };
+    return { status: 'partial', contactId };
   } catch {
     return { status: 'failed' };
   } finally {
@@ -472,7 +548,13 @@ function isSetupNeeded(store: DataStore, envEnabled: boolean): boolean {
   return !envEnabled && countActiveDbOwners(store) === 0;
 }
 
-function createSessionResponse(user: PublicUser, tokenVersion: number, secret: string) {
+function createSessionResponse(
+  user: PublicUser,
+  tokenVersion: number,
+  secret: string,
+  req: Request,
+  envFp?: string
+): Response {
   const now = Math.floor(Date.now() / 1000);
   const token = signToken(
     {
@@ -481,37 +563,150 @@ function createSessionResponse(user: PublicUser, tokenVersion: number, secret: s
       role: user.role,
       source: user.source,
       tv: tokenVersion,
+      envFp,
       iat: now,
       exp: now + TOKEN_TTL_SECONDS,
     },
     secret
   );
-  return { token, user };
+  const isHttps = isHttpsRequest(req);
+  const cookieAttrs = [
+    `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}`,
+    'HttpOnly',
+    'Path=/api',
+    `Max-Age=${TOKEN_TTL_SECONDS}`,
+    isHttps ? 'SameSite=None' : 'SameSite=Lax',
+  ];
+  if (isHttps) {
+    cookieAttrs.push('Secure', 'Partitioned');
+  }
+  return new Response(JSON.stringify({ token, user }), {
+    status: 200,
+    headers: {
+      ...SECURITY_HEADERS,
+      'Set-Cookie': cookieAttrs.join('; '),
+    },
+  });
 }
 
-// ---- Best-Effort In-Memory Rate Limiter ----
+function buildClearSessionCookie(req: Request): string {
+  const isHttps = isHttpsRequest(req);
+  const attrs = [
+    `${SESSION_COOKIE_NAME}=`,
+    'HttpOnly',
+    'Path=/api',
+    'Max-Age=0',
+    isHttps ? 'SameSite=None' : 'SameSite=Lax',
+  ];
+  if (isHttps) {
+    attrs.push('Secure', 'Partitioned');
+  }
+  return attrs.join('; ');
+}
+
+function isHttpsRequest(req: Request): boolean {
+  const xfProto = req.headers.get('x-forwarded-proto');
+  if (xfProto) return xfProto.split(',')[0].trim().toLowerCase() === 'https';
+  try {
+    return new URL(req.url).protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+function readCookie(req: Request, name: string): string | null {
+  const header = req.headers.get('cookie') || '';
+  if (!header) return null;
+  for (const part of header.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx === -1) continue;
+    const k = part.slice(0, idx).trim();
+    if (k === name) {
+      try {
+        return decodeURIComponent(part.slice(idx + 1).trim());
+      } catch {
+        return null;
+      }
+    }
+  }
+  return null;
+}
+
+function isSafeCookieMutation(req: Request): boolean {
+  const method = req.method.toUpperCase();
+  if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') return true;
+  if (req.headers.get('x-requested-with')) return true;
+  const origin = req.headers.get('origin');
+  const expectedHost = (req.headers.get('x-forwarded-host') || req.headers.get('host') || '').split(',')[0].trim().toLowerCase();
+  if (origin && expectedHost) {
+    try {
+      return new URL(origin).host.toLowerCase() === expectedHost;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+// ---- Bounded In-Memory Rate Limiter Fallback ----
 const authAttempts = new Map<string, { count: number; resetAt: number }>();
 const RATE_WINDOW_MS = 15 * 60 * 1000;
-const RATE_MAX_FAILS = 15;
+const RATE_MAX_FAILS = 10;
+const INQUIRY_WINDOW_MS = 10 * 60 * 1000;
+const INQUIRY_MAX_PER_WINDOW = 5;
+const MAX_RATE_KEYS = 2000;
 
-function isRateLimited(key: string): boolean {
+function pruneRateMap(now: number): void {
+  if (authAttempts.size < MAX_RATE_KEYS) return;
+  for (const [k, v] of authAttempts) {
+    if (v.resetAt <= now) authAttempts.delete(k);
+  }
+  while (authAttempts.size > MAX_RATE_KEYS) {
+    const oldestKey = authAttempts.keys().next().value;
+    if (!oldestKey) break;
+    authAttempts.delete(oldestKey);
+  }
+}
+
+async function isRateLimited(
+  adapter: StoreAdapter,
+  key: string,
+  maxAttempts = RATE_MAX_FAILS,
+  windowMs = RATE_WINDOW_MS
+): Promise<boolean> {
+  if (adapter.checkRateLimit) {
+    return adapter.checkRateLimit(key, maxAttempts, windowMs);
+  }
   const now = Date.now();
   const entry = authAttempts.get(key);
   if (!entry || entry.resetAt <= now) return false;
-  return entry.count >= RATE_MAX_FAILS;
+  return entry.count >= maxAttempts;
 }
 
-function recordAuthFailure(key: string): void {
+async function recordRateHit(
+  adapter: StoreAdapter,
+  key: string,
+  windowMs = RATE_WINDOW_MS
+): Promise<void> {
+  if (adapter.recordRateHit) {
+    await adapter.recordRateHit(key, windowMs);
+    return;
+  }
   const now = Date.now();
+  pruneRateMap(now);
   const entry = authAttempts.get(key);
   if (!entry || entry.resetAt <= now) {
-    authAttempts.set(key, { count: 1, resetAt: now + RATE_WINDOW_MS });
+    authAttempts.set(key, { count: 1, resetAt: now + windowMs });
   } else {
     entry.count += 1;
   }
 }
 
-function clearAuthFailures(key: string): void {
+async function clearRateFailures(adapter: StoreAdapter, key: string): Promise<void> {
+  if (adapter.clearRateLimit) {
+    await adapter.clearRateLimit(key);
+    return;
+  }
   authAttempts.delete(key);
 }
 
@@ -523,10 +718,10 @@ const SECURITY_HEADERS: Record<string, string> = {
   'Cache-Control': 'no-store',
 };
 
-function json(status: number, body: unknown): Response {
+function json(status: number, body: unknown, extraHeaders?: Record<string, string>): Response {
   return new Response(JSON.stringify(body), {
     status,
-    headers: SECURITY_HEADERS,
+    headers: extraHeaders ? { ...SECURITY_HEADERS, ...extraHeaders } : SECURITY_HEADERS,
   });
 }
 
@@ -547,19 +742,37 @@ async function authenticateRequest(
   req: Request,
   store: DataStore,
   secret: string,
-  envOwner: { username: string; enabled: boolean }
+  envOwner: { username: string; enabled: boolean; fingerprint: string }
 ): Promise<{ session: SessionPayload } | { error: Response }> {
   const header = req.headers.get('authorization') || '';
-  if (!header.startsWith('Bearer ')) {
+  let token = '';
+  let usedCookie = false;
+  if (header.startsWith('Bearer ')) {
+    token = header.slice('Bearer '.length).trim();
+  } else {
+    const cookieToken = readCookie(req, SESSION_COOKIE_NAME);
+    if (cookieToken) {
+      token = cookieToken;
+      usedCookie = true;
+    }
+  }
+  if (!token) {
     return { error: json(401, { error: 'Authentication required.' }) };
   }
-  const token = header.slice('Bearer '.length).trim();
+  if (usedCookie && !isSafeCookieMutation(req)) {
+    return { error: json(403, { error: 'Invalid request origin.' }) };
+  }
   const payload = verifyToken(token, secret);
   if (!payload) {
     return { error: json(401, { error: 'Invalid or expired session.' }) };
   }
   if (payload.source === 'env') {
-    if (!envOwner.enabled || payload.username !== envOwner.username) {
+    if (
+      !envOwner.enabled ||
+      payload.username !== envOwner.username ||
+      !payload.envFp ||
+      !safeEqualString(payload.envFp, envOwner.fingerprint)
+    ) {
       return { error: json(401, { error: 'Session is no longer valid.' }) };
     }
     return { session: payload };
@@ -569,6 +782,16 @@ async function authenticateRequest(
     return { error: json(401, { error: 'Account disabled or session expired.' }) };
   }
   return { session: { ...payload, username: dbUser.username, role: dbUser.role } };
+}
+
+async function runMutation<T>(adapter: StoreAdapter, fn: (store: DataStore) => Promise<T> | T): Promise<T> {
+  if (adapter.mutate) {
+    return adapter.mutate(fn);
+  }
+  const store = await adapter.load();
+  const result = await fn(store);
+  await adapter.save(store);
+  return result;
 }
 
 /**
@@ -589,12 +812,26 @@ export async function handleApiRequest(
     // ---- Public Endpoints ----
     if (method === 'GET' && pathname === '/api/public/state') {
       const store = await adapter.load();
-      return json(200, { plots: store.plots, settings: store.settings });
+      return json(200, { plots: sanitizePublicPlots(store.plots), settings: store.settings });
     }
 
     if (method === 'POST' && pathname === '/api/inquiries') {
       const body = await readJsonBody(req);
       if (!body) return json(400, { error: 'Invalid request body.' });
+
+      // Honeypot spam trap: silently ignore automated submissions filling hidden field
+      const honeypot =
+        (typeof body.website === 'string' && body.website.trim()) ||
+        (typeof body.company === 'string' && body.company.trim());
+      if (honeypot) {
+        return json(201, { ok: true, id: 'accepted' });
+      }
+
+      const inquiryRateKey = `inq:${clientIp}`;
+      if (await isRateLimited(adapter, inquiryRateKey, INQUIRY_MAX_PER_WINDOW, INQUIRY_WINDOW_MS)) {
+        return json(429, { error: 'Too many inquiries sent. Please wait a few minutes and try again.' });
+      }
+
       const plotId = typeof body.plotId === 'string' ? body.plotId.trim() : '';
       const plotNumber = typeof body.plotNumber === 'string' ? body.plotNumber.trim() : '';
       const name = typeof body.name === 'string' ? body.name.trim() : '';
@@ -604,96 +841,161 @@ export async function handleApiRequest(
       const message = typeof body.message === 'string' ? body.message.trim() : '';
       const language: Language = body.language === 'mr' ? 'mr' : 'en';
 
-      if (!PLOT_ID_RE.test(plotId) || plotNumber.length < 1 || plotNumber.length > 16) {
+      const isGeneralVisit = plotId === 'general-site-visit';
+      const normalizedPlotId = isGeneralVisit ? plotId : plotId.toUpperCase();
+      if (!isGeneralVisit && !VALID_PLOT_IDS.has(normalizedPlotId)) {
+        return json(400, { error: 'Invalid plot reference.' });
+      }
+      if (isGeneralVisit && plotNumber.length > 16) {
         return json(400, { error: 'Invalid plot reference.' });
       }
       if (name.length < 2 || name.length > 120) {
         return json(400, { error: 'Please provide a valid name.' });
       }
-      if (phone.length < 7 || phone.length > 20) {
-        return json(400, { error: 'Please provide a valid mobile number.' });
+      if (!isValidPhoneNumber(phone)) {
+        return json(400, { error: 'Please provide a valid phone number (8–15 digits).' });
       }
+      if (email && (email.length > 160 || !EMAIL_RE.test(email))) {
+        return json(400, { error: 'Please provide a valid email address.' });
+      }
+      if (preferredDate && !DATE_RE.test(preferredDate)) {
+        return json(400, { error: 'Please provide a valid visit date (YYYY-MM-DD).' });
+      }
+
+      await recordRateHit(adapter, inquiryRateKey, INQUIRY_WINDOW_MS);
 
       const store = await adapter.load();
       const nowMs = Date.now();
+      const ghlConfigured = getGhlConfig().enabled;
       const record: StoredInquiry = {
         id: crypto.randomUUID(),
-        plotId,
-        plotNumber,
+        plotId: normalizedPlotId,
+        plotNumber: isGeneralVisit ? 'General' : normalizedPlotId,
         name,
         phone,
-        email: email ? email.slice(0, 160) : undefined,
-        preferredDate: preferredDate ? preferredDate.slice(0, 32) : undefined,
+        email: email || undefined,
+        preferredDate: preferredDate || undefined,
         message: message ? message.slice(0, 1000) : undefined,
         language,
-        ghlSyncStatus: 'not_configured',
+        ghlSyncStatus: ghlConfigured ? 'pending' : 'not_configured',
         createdAt: new Date(nowMs).toISOString(),
         createdAtMillis: nowMs,
       };
-      const ghlResult = await syncInquiryToGhl(record, store.settings.projectName, store.settings.surveyNumber);
-      record.ghlSyncStatus = ghlResult.status;
-      if (ghlResult.contactId) record.ghlContactId = ghlResult.contactId;
-      store.inquiries.unshift(record);
-      if (store.inquiries.length > MAX_INQUIRIES) {
-        store.inquiries.length = MAX_INQUIRIES;
+
+      // Save lead FIRST so a slow or failing CRM can never lose a buyer inquiry.
+      if (adapter.saveInquiry) {
+        await adapter.saveInquiry(record);
+      } else {
+        await runMutation(adapter, (s) => {
+          s.inquiries.unshift(record);
+          if (s.inquiries.length > MAX_INQUIRIES) {
+            s.inquiries.length = MAX_INQUIRIES;
+          }
+        });
       }
-      await adapter.save(store);
+
+      if (ghlConfigured) {
+        const ghlResult = await syncInquiryToGhl(record, store.settings.projectName, store.settings.surveyNumber);
+        record.ghlSyncStatus = ghlResult.status;
+        if (ghlResult.contactId) record.ghlContactId = ghlResult.contactId;
+
+        if (adapter.saveInquiry) {
+          await adapter.saveInquiry(record);
+        } else {
+          await runMutation(adapter, (s) => {
+            const idx = s.inquiries.findIndex((i) => i.id === record.id);
+            if (idx !== -1) {
+              s.inquiries[idx] = { ...s.inquiries[idx], ghlSyncStatus: record.ghlSyncStatus, ghlContactId: record.ghlContactId };
+            }
+          });
+        }
+      }
+
       return json(201, { ok: true, id: record.id });
     }
 
     // ---- Auth Endpoints ----
     if (method === 'GET' && pathname === '/api/auth/status') {
       const store = await adapter.load();
+      const setupNeeded = isSetupNeeded(store, envOwner.enabled);
+      const setupTokenRequired = setupNeeded && Boolean(getSetupToken());
+      const setupDisabledInProd = setupNeeded && isProductionRuntime() && !getSetupToken();
       return json(200, {
-        needsSetup: isSetupNeeded(store, envOwner.enabled),
+        needsSetup: setupNeeded,
+        setupTokenRequired,
+        setupDisabledInProd,
         envOwnerConfigured: envOwner.enabled,
       });
     }
 
+    if (method === 'POST' && pathname === '/api/auth/logout') {
+      return json(200, { ok: true }, { 'Set-Cookie': buildClearSessionCookie(req) });
+    }
+
     if (method === 'POST' && pathname === '/api/auth/setup') {
-      if (isRateLimited(clientIp)) {
+      const authRateKey = `auth:${clientIp}`;
+      if (await isRateLimited(adapter, authRateKey)) {
         return json(429, { error: 'Too many attempts. Please wait and try again.' });
       }
-      const store = await adapter.load();
-      if (!isSetupNeeded(store, envOwner.enabled)) {
-        return json(409, { error: 'Initial admin account is already configured.' });
+      const requiredSetupToken = getSetupToken();
+      if (isProductionRuntime() && !envOwner.enabled && !requiredSetupToken) {
+        return json(403, {
+          error: 'Public account claiming is disabled in production. Set ADMIN_USERNAME and ADMIN_PASSWORD (or SETUP_TOKEN) in environment variables.',
+        });
       }
       const body = await readJsonBody(req);
       if (!body) return json(400, { error: 'Invalid request body.' });
+      if (requiredSetupToken) {
+        const provided = typeof body.setupToken === 'string' ? body.setupToken.trim() : '';
+        if (!provided || !safeEqualString(provided, requiredSetupToken)) {
+          await recordRateHit(adapter, authRateKey);
+          return json(403, { error: 'Invalid setup token.' });
+        }
+      }
       const username = typeof body.username === 'string' ? body.username.trim().toLowerCase() : '';
       const password = typeof body.password === 'string' ? body.password : '';
       const displayName = typeof body.displayName === 'string' ? body.displayName.trim().slice(0, 80) : '';
 
       if (!USERNAME_RE.test(username)) {
-        recordAuthFailure(clientIp);
+        await recordRateHit(adapter, authRateKey);
         return json(400, { error: 'Username must be 3–120 characters (letters, numbers, @, ., _, +, or -).' });
       }
-      if (password.length < 6 || password.length > 128) {
-        recordAuthFailure(clientIp);
-        return json(400, { error: 'Password must be at least 6 characters.' });
+      if (password.length < MIN_PASSWORD_LENGTH || password.length > 128) {
+        await recordRateHit(adapter, authRateKey);
+        return json(400, { error: `Password must be at least ${MIN_PASSWORD_LENGTH} characters.` });
       }
 
-      const now = new Date().toISOString();
-      const owner: StoredUser = {
-        id: crypto.randomUUID(),
-        username,
-        displayName: displayName || 'Owner Admin',
-        role: 'owner',
-        passwordHash: hashPassword(password),
-        active: true,
-        tokenVersion: 1,
-        createdAt: now,
-        updatedAt: now,
-      };
-      store.users.push(owner);
-      await adapter.save(store);
-      clearAuthFailures(clientIp);
+      const setupResult = await runMutation(adapter, (s) => {
+        if (!isSetupNeeded(s, envOwner.enabled)) {
+          return { conflict: true as const };
+        }
+        const now = new Date().toISOString();
+        const owner: StoredUser = {
+          id: crypto.randomUUID(),
+          username,
+          displayName: displayName || 'Owner Admin',
+          role: 'owner',
+          passwordHash: hashPassword(password),
+          active: true,
+          tokenVersion: 1,
+          createdAt: now,
+          updatedAt: now,
+        };
+        s.users.push(owner);
+        return { conflict: false as const, owner };
+      });
+      if (setupResult.conflict) {
+        return json(409, { error: 'Initial admin account is already configured.' });
+      }
+      await clearRateFailures(adapter, authRateKey);
       const secret = await adapter.getSigningSecret();
-      return json(201, createSessionResponse(sanitizeUser(owner), owner.tokenVersion, secret));
+      const resp = createSessionResponse(sanitizeUser(setupResult.owner), setupResult.owner.tokenVersion, secret, req);
+      return new Response(await resp.text(), { status: 201, headers: resp.headers });
     }
 
     if (method === 'POST' && pathname === '/api/auth/login') {
-      if (isRateLimited(clientIp)) {
+      const authRateKey = `auth:${clientIp}`;
+      if (await isRateLimited(adapter, authRateKey)) {
         return json(429, { error: 'Too many failed login attempts. Please wait 15 minutes.' });
       }
       const body = await readJsonBody(req);
@@ -701,7 +1003,7 @@ export async function handleApiRequest(
       const username = typeof body.username === 'string' ? body.username.trim().toLowerCase() : '';
       const password = typeof body.password === 'string' ? body.password : '';
       if (!username || !password) {
-        recordAuthFailure(clientIp);
+        await recordRateHit(adapter, authRateKey);
         return json(400, { error: 'Username and password are required.' });
       }
 
@@ -711,29 +1013,29 @@ export async function handleApiRequest(
         safeEqualString(username, envOwner.username) &&
         safeEqualString(password, envOwner.password)
       ) {
-        clearAuthFailures(clientIp);
-        return json(200, createSessionResponse(envOwnerPublicUser(envOwner.username), 1, secret));
+        await clearRateFailures(adapter, authRateKey);
+        return createSessionResponse(envOwnerPublicUser(envOwner.username), 1, secret, req, envOwner.fingerprint);
       }
 
       const store = await adapter.load();
       const found = store.users.find((u) => u.username === username);
       if (!found || !found.active || !verifyPassword(password, found.passwordHash)) {
-        recordAuthFailure(clientIp);
+        await recordRateHit(adapter, authRateKey);
         return json(401, { error: 'Invalid username or password.' });
       }
-      clearAuthFailures(clientIp);
-      return json(200, createSessionResponse(sanitizeUser(found), found.tokenVersion, secret));
+      await clearRateFailures(adapter, authRateKey);
+      return createSessionResponse(sanitizeUser(found), found.tokenVersion, secret, req);
     }
 
-    // ---- Protected Endpoints (Require Valid Bearer Session) ----
+    // ---- Protected Endpoints (Require Valid Session via Cookie or Bearer Token) ----
     const store = await adapter.load();
     const secret = await adapter.getSigningSecret();
     const authRes = await authenticateRequest(req, store, secret, envOwner);
     if ('error' in authRes) {
-      // Return JSON 404 for unknown endpoints only if authenticated; otherwise keep unknown routes 404
       const knownProtected =
         pathname === '/api/auth/me' ||
         pathname === '/api/auth/change-password' ||
+        pathname === '/api/admin/plots' ||
         pathname === '/api/settings' ||
         pathname === '/api/inquiries' ||
         pathname.startsWith('/api/inquiries/') ||
@@ -752,6 +1054,10 @@ export async function handleApiRequest(
       return json(200, { user: sanitizeUser(dbUser) });
     }
 
+    if (method === 'GET' && pathname === '/api/admin/plots') {
+      return json(200, { plots: store.plots });
+    }
+
     if (method === 'POST' && pathname === '/api/auth/change-password') {
       if (sess.source === 'env') {
         return json(400, { error: 'Environment owner password must be updated in Environment Variables.' });
@@ -760,23 +1066,28 @@ export async function handleApiRequest(
       if (!body) return json(400, { error: 'Invalid request body.' });
       const currentPassword = typeof body.currentPassword === 'string' ? body.currentPassword : '';
       const newPassword = typeof body.newPassword === 'string' ? body.newPassword : '';
-      if (newPassword.length < 6 || newPassword.length > 128) {
-        return json(400, { error: 'New password must be at least 6 characters.' });
+      if (newPassword.length < MIN_PASSWORD_LENGTH || newPassword.length > 128) {
+        return json(400, { error: `New password must be at least ${MIN_PASSWORD_LENGTH} characters.` });
       }
-      const dbUser = store.users.find((u) => u.id === sess.sub);
-      if (!dbUser || !dbUser.active || !verifyPassword(currentPassword, dbUser.passwordHash)) {
+      const changed = await runMutation(adapter, (s) => {
+        const dbUser = s.users.find((u) => u.id === sess.sub);
+        if (!dbUser || !dbUser.active || !verifyPassword(currentPassword, dbUser.passwordHash)) {
+          return null;
+        }
+        dbUser.passwordHash = hashPassword(newPassword);
+        dbUser.tokenVersion += 1;
+        dbUser.updatedAt = new Date().toISOString();
+        return dbUser;
+      });
+      if (!changed) {
         return json(401, { error: 'Current password is incorrect.' });
       }
-      dbUser.passwordHash = hashPassword(newPassword);
-      dbUser.tokenVersion += 1;
-      dbUser.updatedAt = new Date().toISOString();
-      await adapter.save(store);
-      return json(200, createSessionResponse(sanitizeUser(dbUser), dbUser.tokenVersion, secret));
+      return createSessionResponse(sanitizeUser(changed), changed.tokenVersion, secret, req);
     }
 
     if (method === 'PUT' && pathname.startsWith('/api/plots/')) {
-      const plotId = decodeURIComponent(pathname.slice('/api/plots/'.length)).trim();
-      if (!PLOT_ID_RE.test(plotId)) {
+      const plotId = decodeURIComponent(pathname.slice('/api/plots/'.length)).trim().toUpperCase();
+      if (!VALID_PLOT_IDS.has(plotId)) {
         return json(400, { error: 'Invalid plot ID.' });
       }
       const body = await readJsonBody(req);
@@ -788,27 +1099,28 @@ export async function handleApiRequest(
       if (!Number.isFinite(ratePerSqFt) || ratePerSqFt < 0 || ratePerSqFt > 1000000) {
         return json(400, { error: 'Rate must be a valid number between 0 and 1,000,000.' });
       }
-      const existingPlot = store.plots[plotId];
-      let color: string | undefined = existingPlot?.color;
-      if (body.color === null || body.color === '') {
-        color = undefined;
-      } else if (typeof body.color === 'string') {
-        const trimmedColor = body.color.trim().toLowerCase();
-        if (!HEX_COLOR_RE.test(trimmedColor)) {
-          return json(400, { error: 'Plot color must be a valid 6-digit hex code.' });
-        }
-        color = trimmedColor;
+      if (typeof body.color === 'string' && body.color.trim() && !HEX_COLOR_RE.test(body.color.trim().toLowerCase())) {
+        return json(400, { error: 'Plot color must be a valid 6-digit hex code.' });
       }
-      const record: StoredPlotRecord = {
-        plotId,
-        status: status as PlotStatus,
-        ratePerSqFt,
-        color,
-        notes,
-        updatedAt: new Date().toISOString(),
-      };
-      store.plots[plotId] = record;
-      await adapter.save(store);
+      const record = await runMutation(adapter, (s) => {
+        const existingPlot = s.plots[plotId];
+        let color: string | undefined = existingPlot?.color;
+        if (body.color === null || body.color === '') {
+          color = undefined;
+        } else if (typeof body.color === 'string') {
+          color = body.color.trim().toLowerCase();
+        }
+        const nextRec: StoredPlotRecord = {
+          plotId,
+          status: status as PlotStatus,
+          ratePerSqFt,
+          color,
+          notes,
+          updatedAt: new Date().toISOString(),
+        };
+        s.plots[plotId] = nextRec;
+        return nextRec;
+      });
       return json(200, { plot: record });
     }
 
@@ -823,9 +1135,11 @@ export async function handleApiRequest(
       const longitude = body.longitude === undefined ? store.settings.longitude : Number(body.longitude);
       const googleMapsUrl = sanitizeOptionalText(body.googleMapsUrl, 500);
       const cadPdfUrl = sanitizeOptionalText(body.cadPdfUrl, 500);
+      const reraQrUrl = sanitizeOptionalText(body.reraQrUrl, 500);
+      const reraWebsiteUrl = sanitizeOptionalText(body.reraWebsiteUrl, 500);
 
       if (projectName.length < 2) return json(400, { error: 'Project name must be at least 2 characters.' });
-      if (whatsappNumber.length < 10 || phoneNumber.length < 10) {
+      if (!isValidPhoneNumber(whatsappNumber) || !isValidPhoneNumber(phoneNumber)) {
         return json(400, { error: 'Please provide valid WhatsApp and phone numbers.' });
       }
       if (!Number.isFinite(defaultRatePerSqFt) || defaultRatePerSqFt < 0 || defaultRatePerSqFt > 1000000) {
@@ -843,50 +1157,71 @@ export async function handleApiRequest(
       if (!isSafePdfUrl(cadPdfUrl)) {
         return json(400, { error: 'CAD PDF URL must be a relative path or start with https:// or http://.' });
       }
+      if (!isSafePdfUrl(reraQrUrl)) {
+        return json(400, { error: 'RERA QR image URL must be a relative path or start with https:// or http://.' });
+      }
+      if (!isSafeHttpUrl(reraWebsiteUrl)) {
+        return json(400, { error: 'RERA website URL must start with https:// or http://.' });
+      }
 
-      store.settings = {
-        projectName,
-        whatsappNumber,
-        phoneNumber,
-        defaultRatePerSqFt,
-        contactEmail: sanitizeOptionalText(body.contactEmail, 160),
-        officeHours: sanitizeOptionalText(body.officeHours, 100),
-        heroKicker: sanitizeOptionalText(body.heroKicker, 180),
-        heroHeadline: sanitizeOptionalText(body.heroHeadline, 180),
-        footerTagline: sanitizeOptionalText(body.footerTagline, 240),
-        latitude,
-        longitude,
-        googleMapsUrl,
-        locationTitle: sanitizeOptionalText(body.locationTitle, 140),
-        addressText: sanitizeOptionalText(body.addressText, 240),
-        surveyNumber: sanitizeOptionalText(body.surveyNumber, 80),
-        sanctionCode: sanitizeOptionalText(body.sanctionCode, 80),
-        sanctionDate: sanitizeOptionalText(body.sanctionDate, 40),
-        architect: sanitizeOptionalText(body.architect, 140),
-        ownersText: sanitizeOptionalText(body.ownersText, 200),
-        cadPdfUrl: cadPdfUrl || DEFAULT_SETTINGS.cadPdfUrl,
-        defaultMapTheme: body.defaultMapTheme === 'light' ? 'light' : 'dark',
-        showPrices: typeof body.showPrices === 'boolean' ? body.showPrices : store.settings.showPrices !== false,
-        colorLegend:
-          body.colorLegend !== undefined
-            ? normalizeColorLegend(body.colorLegend)
-            : normalizeColorLegend(store.settings.colorLegend),
-        updatedAt: new Date().toISOString(),
-      };
-      await adapter.save(store);
-      return json(200, { settings: store.settings });
+      const nextSettings = await runMutation(adapter, (s) => {
+        s.settings = {
+          projectName,
+          whatsappNumber,
+          phoneNumber,
+          defaultRatePerSqFt,
+          contactEmail: sanitizeOptionalText(body.contactEmail, 160),
+          officeHours: sanitizeOptionalText(body.officeHours, 100),
+          heroKicker: sanitizeOptionalText(body.heroKicker, 180),
+          heroHeadline: sanitizeOptionalText(body.heroHeadline, 180),
+          footerTagline: sanitizeOptionalText(body.footerTagline, 240),
+          latitude,
+          longitude,
+          googleMapsUrl,
+          locationTitle: sanitizeOptionalText(body.locationTitle, 140),
+          addressText: sanitizeOptionalText(body.addressText, 240),
+          surveyNumber: sanitizeOptionalText(body.surveyNumber, 80),
+          sanctionCode: sanitizeOptionalText(body.sanctionCode, 80),
+          sanctionDate: sanitizeOptionalText(body.sanctionDate, 40),
+          architect: sanitizeOptionalText(body.architect, 140),
+          ownersText: sanitizeOptionalText(body.ownersText, 200),
+          cadPdfUrl: cadPdfUrl || DEFAULT_SETTINGS.cadPdfUrl,
+          defaultMapTheme: body.defaultMapTheme === 'light' ? 'light' : 'dark',
+          showPrices: typeof body.showPrices === 'boolean' ? body.showPrices : s.settings.showPrices !== false,
+          colorLegend:
+            body.colorLegend !== undefined
+              ? normalizeColorLegend(body.colorLegend)
+              : normalizeColorLegend(s.settings.colorLegend),
+          reraNumber: sanitizeOptionalText(body.reraNumber, 80),
+          reraQrUrl,
+          reraWebsiteUrl: reraWebsiteUrl || DEFAULT_SETTINGS.reraWebsiteUrl,
+          updatedAt: new Date().toISOString(),
+        };
+        return s.settings;
+      });
+      return json(200, { settings: nextSettings });
     }
 
     if (method === 'GET' && pathname === '/api/inquiries') {
-      return json(200, { inquiries: store.inquiries, ghlConfigured: getGhlConfig().enabled });
+      const inquiries = adapter.listInquiries ? await adapter.listInquiries() : store.inquiries;
+      return json(200, { inquiries, ghlConfigured: getGhlConfig().enabled });
     }
 
     if (method === 'DELETE' && pathname.startsWith('/api/inquiries/')) {
       const id = decodeURIComponent(pathname.slice('/api/inquiries/'.length)).trim();
-      const idx = store.inquiries.findIndex((item) => item.id === id);
-      if (idx === -1) return json(404, { error: 'Inquiry not found.' });
-      store.inquiries.splice(idx, 1);
-      await adapter.save(store);
+      if (!id) return json(400, { error: 'Invalid inquiry ID.' });
+      let deleted = false;
+      if (adapter.deleteInquiry) {
+        deleted = await adapter.deleteInquiry(id);
+      } else {
+        deleted = await runMutation(adapter, (s) => {
+          const idx = s.inquiries.findIndex((item) => item.id === id);
+          if (idx === -1) return false;
+          s.inquiries.splice(idx, 1);
+          return true;
+        });
+      }
+      if (!deleted) return json(404, { error: 'Inquiry not found.' });
       return json(200, { ok: true });
     }
 
@@ -913,90 +1248,99 @@ export async function handleApiRequest(
         if (!USERNAME_RE.test(username)) {
           return json(400, { error: 'Username must be 3–120 characters (letters, numbers, @, ., _, +, or -).' });
         }
-        if (password.length < 6 || password.length > 128) {
-          return json(400, { error: 'Password must be at least 6 characters.' });
+        if (password.length < MIN_PASSWORD_LENGTH || password.length > 128) {
+          return json(400, { error: `Password must be at least ${MIN_PASSWORD_LENGTH} characters.` });
         }
         if (!VALID_ROLES.has(roleRaw)) return json(400, { error: 'Invalid role.' });
-        if ((envOwner.enabled && username === envOwner.username) || store.users.some((u) => u.username === username)) {
-          return json(409, { error: 'That username already exists.' });
-        }
-        const now = new Date().toISOString();
-        const user: StoredUser = {
-          id: crypto.randomUUID(),
-          username,
-          displayName: displayName || username,
-          role: roleRaw as UserRole,
-          passwordHash: hashPassword(password),
-          active: true,
-          tokenVersion: 1,
-          createdAt: now,
-          updatedAt: now,
-        };
-        store.users.push(user);
-        await adapter.save(store);
-        return json(201, { user: sanitizeUser(user) });
+        const created = await runMutation(adapter, (s) => {
+          if ((envOwner.enabled && username === envOwner.username) || s.users.some((u) => u.username === username)) {
+            return null;
+          }
+          const now = new Date().toISOString();
+          const user: StoredUser = {
+            id: crypto.randomUUID(),
+            username,
+            displayName: displayName || username,
+            role: roleRaw as UserRole,
+            passwordHash: hashPassword(password),
+            active: true,
+            tokenVersion: 1,
+            createdAt: now,
+            updatedAt: now,
+          };
+          s.users.push(user);
+          return user;
+        });
+        if (!created) return json(409, { error: 'That username already exists.' });
+        return json(201, { user: sanitizeUser(created) });
       }
 
       if (method === 'PATCH' && pathname.startsWith('/api/users/')) {
         const id = decodeURIComponent(pathname.slice('/api/users/'.length)).trim();
-        const user = store.users.find((u) => u.id === id);
-        if (!user) return json(404, { error: 'User not found.' });
         const body = await readJsonBody(req);
         if (!body) return json(400, { error: 'Invalid request body.' });
-        let revokeTokens = false;
+        if (typeof body.password === 'string' && body.password.length > 0 && (body.password.length < MIN_PASSWORD_LENGTH || body.password.length > 128)) {
+          return json(400, { error: `Password must be at least ${MIN_PASSWORD_LENGTH} characters.` });
+        }
+        const patchResult = await runMutation(adapter, (s) => {
+          const user = s.users.find((u) => u.id === id);
+          if (!user) return { error: json(404, { error: 'User not found.' }) };
+          let revokeTokens = false;
 
-        if (typeof body.displayName === 'string') {
-          user.displayName = body.displayName.trim().slice(0, 80) || user.username;
-        }
-        if (typeof body.role === 'string') {
-          if (!VALID_ROLES.has(body.role)) return json(400, { error: 'Invalid role.' });
-          const nextRole = body.role as UserRole;
-          if (user.role === 'owner' && nextRole !== 'owner' && !envOwner.enabled && countActiveDbOwners(store) <= 1) {
-            return json(400, { error: 'Cannot demote the last active owner.' });
+          if (typeof body.displayName === 'string') {
+            user.displayName = body.displayName.trim().slice(0, 80) || user.username;
           }
-          if (nextRole !== user.role) {
-            user.role = nextRole;
+          if (typeof body.role === 'string') {
+            if (!VALID_ROLES.has(body.role)) return { error: json(400, { error: 'Invalid role.' }) };
+            const nextRole = body.role as UserRole;
+            if (user.role === 'owner' && nextRole !== 'owner' && !envOwner.enabled && countActiveDbOwners(s) <= 1) {
+              return { error: json(400, { error: 'Cannot demote the last active owner.' }) };
+            }
+            if (nextRole !== user.role) {
+              user.role = nextRole;
+              revokeTokens = true;
+            }
+          }
+          if (typeof body.active === 'boolean') {
+            if (!body.active && sess.sub === user.id) {
+              return { error: json(400, { error: 'You cannot disable your own account while signed in.' }) };
+            }
+            if (!body.active && user.role === 'owner' && user.active && !envOwner.enabled && countActiveDbOwners(s) <= 1) {
+              return { error: json(400, { error: 'Cannot disable the last active owner.' }) };
+            }
+            if (body.active !== user.active) {
+              user.active = body.active;
+              revokeTokens = true;
+            }
+          }
+          if (typeof body.password === 'string' && body.password.length > 0) {
+            user.passwordHash = hashPassword(body.password);
             revokeTokens = true;
           }
-        }
-        if (typeof body.active === 'boolean') {
-          if (!body.active && sess.sub === user.id) {
-            return json(400, { error: 'You cannot disable your own account while signed in.' });
-          }
-          if (!body.active && user.role === 'owner' && user.active && !envOwner.enabled && countActiveDbOwners(store) <= 1) {
-            return json(400, { error: 'Cannot disable the last active owner.' });
-          }
-          if (body.active !== user.active) {
-            user.active = body.active;
-            revokeTokens = true;
-          }
-        }
-        if (typeof body.password === 'string' && body.password.length > 0) {
-          if (body.password.length < 6 || body.password.length > 128) {
-            return json(400, { error: 'Password must be at least 6 characters.' });
-          }
-          user.passwordHash = hashPassword(body.password);
-          revokeTokens = true;
-        }
-        if (revokeTokens) user.tokenVersion += 1;
-        user.updatedAt = new Date().toISOString();
-        await adapter.save(store);
-        return json(200, { user: sanitizeUser(user) });
+          if (revokeTokens) user.tokenVersion += 1;
+          user.updatedAt = new Date().toISOString();
+          return { user };
+        });
+        if ('error' in patchResult && patchResult.error) return patchResult.error;
+        return json(200, { user: sanitizeUser(patchResult.user) });
       }
 
       if (method === 'DELETE' && pathname.startsWith('/api/users/')) {
         const id = decodeURIComponent(pathname.slice('/api/users/'.length)).trim();
-        const idx = store.users.findIndex((u) => u.id === id);
-        if (idx === -1) return json(404, { error: 'User not found.' });
-        const target = store.users[idx];
-        if (sess.sub === target.id) {
-          return json(400, { error: 'You cannot delete your own account while signed in.' });
-        }
-        if (target.role === 'owner' && target.active && !envOwner.enabled && countActiveDbOwners(store) <= 1) {
-          return json(400, { error: 'Cannot delete the last active owner.' });
-        }
-        store.users.splice(idx, 1);
-        await adapter.save(store);
+        const delResult = await runMutation(adapter, (s) => {
+          const idx = s.users.findIndex((u) => u.id === id);
+          if (idx === -1) return { error: json(404, { error: 'User not found.' }) };
+          const target = s.users[idx];
+          if (sess.sub === target.id) {
+            return { error: json(400, { error: 'You cannot delete your own account while signed in.' }) };
+          }
+          if (target.role === 'owner' && target.active && !envOwner.enabled && countActiveDbOwners(s) <= 1) {
+            return { error: json(400, { error: 'Cannot delete the last active owner.' }) };
+          }
+          s.users.splice(idx, 1);
+          return { ok: true as const };
+        });
+        if ('error' in delResult && delResult.error) return delResult.error;
         return json(200, { ok: true });
       }
     }

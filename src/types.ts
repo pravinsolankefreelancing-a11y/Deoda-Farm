@@ -95,9 +95,12 @@ export interface ProjectSettings {
   defaultMapTheme?: MapTheme;
   showPrices?: boolean;
   colorLegend?: Record<string, string>;
+  reraNumber?: string;
+  reraQrUrl?: string;
+  reraWebsiteUrl?: string;
 }
 
-export type GhlSyncStatus = 'synced' | 'failed' | 'not_configured';
+export type GhlSyncStatus = 'synced' | 'partial' | 'failed' | 'not_configured' | 'pending';
 
 export interface BuyerInquiry {
   id: string;

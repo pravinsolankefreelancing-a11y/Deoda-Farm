@@ -1,6 +1,10 @@
-import { useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useMemo, useRef, useState } from 'react';
 import { Compass, Image, MapPin, Minus, Pause, Play, Plus, RotateCcw } from 'lucide-react';
-import { CameraHandle, Masterplan3D } from './Masterplan3D';
+import type { CameraHandle } from './Masterplan3D';
+
+const Masterplan3D = lazy(() =>
+  import('./Masterplan3D').then((m) => ({ default: m.Masterplan3D }))
+);
 import { InfoDrawerTab, MapTheme, MergedPlot, PlotStatus } from '../types';
 import { useApp } from '../context/AppContext';
 import { getT } from '../data/translations';
@@ -79,20 +83,28 @@ export function InteractiveMapStage({
       } ${className}`}
     >
       {/* 3D WebGL Masterplan Canvas */}
-      <Masterplan3D
-        plots={plots}
-        selectedPlotId={selectedPlotId}
-        statusFilter={statusFilter}
-        colorFilter={colorFilter}
-        colorLegend={settings.colorLegend}
-        showOverlay={showOverlay}
-        theme={theme}
-        viewMode={viewMode}
-        onSelectPlot={onSelectPlot}
-        onCameraTelemetry={setTelemetry}
-        cameraRef={activeCamRef}
-        webglNotice={t.mapSection.webglFallbackNotice}
-      />
+      <Suspense
+        fallback={
+          <div className="w-full h-full flex items-center justify-center text-xs text-slate-400">
+            Loading 3D Masterplan...
+          </div>
+        }
+      >
+        <Masterplan3D
+          plots={plots}
+          selectedPlotId={selectedPlotId}
+          statusFilter={statusFilter}
+          colorFilter={colorFilter}
+          colorLegend={settings.colorLegend}
+          showOverlay={showOverlay}
+          theme={theme}
+          viewMode={viewMode}
+          onSelectPlot={onSelectPlot}
+          onCameraTelemetry={setTelemetry}
+          cameraRef={activeCamRef}
+          webglNotice={t.mapSection.webglFallbackNotice}
+        />
+      </Suspense>
 
       {/* Top-Left HUD: Live Rotating North Compass + 3D / 2D Perspective Toggle (No backdrop-blur over WebGL) */}
       <div className="absolute top-4 left-4 z-10 flex items-center gap-2">

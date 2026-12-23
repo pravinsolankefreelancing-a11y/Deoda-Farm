@@ -171,13 +171,18 @@ export function InfoDrawerModal({
                     }
                     className="group text-left rounded-xl border border-slate-800 overflow-hidden bg-[#0b1326] hover:border-emerald-500/60 transition-colors cursor-pointer"
                   >
-                    <div className="aspect-[16/10] w-full overflow-hidden bg-slate-900">
+                    <div className="relative aspect-[16/10] w-full overflow-hidden bg-slate-900">
                       <img
                         src={item.src}
                         alt={lang === 'mr' ? item.titleMr : item.titleEn}
                         referrerPolicy="no-referrer"
+                        loading="lazy"
+                        decoding="async"
                         className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
                       />
+                      <span className="absolute bottom-2 left-2 px-2 py-0.5 rounded bg-black/75 text-[10px] font-medium text-slate-200 tracking-wide">
+                        {t.gallery.illustrativeLabel}
+                      </span>
                     </div>
                     <div className="p-4">
                       <h4 className="font-semibold text-white">

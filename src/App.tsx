@@ -1,13 +1,20 @@
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { AppProvider, useApp } from './context/AppContext';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { HomePage } from './pages/HomePage';
 import { LayoutPage } from './pages/LayoutPage';
-import { PlotDetailModal } from './components/PlotDetailModal';
-import { InfoDrawerModal } from './components/InfoDrawerModal';
-import { AdminPortalModal } from './components/AdminPortalModal';
-import { CameraHandle } from './components/Masterplan3D';
+import type { CameraHandle } from './components/Masterplan3D';
 import { InfoDrawerTab, MergedPlot } from './types';
+
+const PlotDetailModal = lazy(() =>
+  import('./components/PlotDetailModal').then((m) => ({ default: m.PlotDetailModal }))
+);
+const InfoDrawerModal = lazy(() =>
+  import('./components/InfoDrawerModal').then((m) => ({ default: m.InfoDrawerModal }))
+);
+const AdminPortalModal = lazy(() =>
+  import('./components/AdminPortalModal').then((m) => ({ default: m.AdminPortalModal }))
+);
 
 type AppRoute = 'home' | 'layout' | 'login';
 
@@ -16,6 +23,14 @@ function readRoute(): AppRoute {
   if (hash.startsWith('#/layout')) return 'layout';
   if (hash.startsWith('#/login') || hash.startsWith('#/admin')) return 'login';
   return 'home';
+}
+
+function ModalFallback() {
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 text-xs text-slate-300">
+      Loading...
+    </div>
+  );
 }
 
 function AppShell() {
@@ -71,7 +86,11 @@ function AppShell() {
   };
 
   if (route === 'login') {
-    return <AdminPortalModal fullPage onGoHome={goHome} />;
+    return (
+      <Suspense fallback={<ModalFallback />}>
+        <AdminPortalModal fullPage onGoHome={goHome} />
+      </Suspense>
+    );
   }
 
   return (
@@ -97,26 +116,32 @@ function AppShell() {
       )}
 
       {selectedPlot && (
-        <PlotDetailModal
-          plot={selectedPlot}
-          onClose={() => setSelectedPlotId(null)}
-        />
+        <Suspense fallback={<ModalFallback />}>
+          <PlotDetailModal
+            plot={selectedPlot}
+            onClose={() => setSelectedPlotId(null)}
+          />
+        </Suspense>
       )}
 
       {drawerTab && (
-        <InfoDrawerModal
-          activeTab={drawerTab}
-          onTabChange={setDrawerTab}
-          onClose={() => setDrawerTab(null)}
-          onFlyToPlot={handleFlyToPlot}
-        />
+        <Suspense fallback={<ModalFallback />}>
+          <InfoDrawerModal
+            activeTab={drawerTab}
+            onTabChange={setDrawerTab}
+            onClose={() => setDrawerTab(null)}
+            onFlyToPlot={handleFlyToPlot}
+          />
+        </Suspense>
       )}
 
       {adminOpen && (
-        <AdminPortalModal
-          onClose={() => setAdminOpen(false)}
-          onOpenFullPage={goLogin}
-        />
+        <Suspense fallback={<ModalFallback />}>
+          <AdminPortalModal
+            onClose={() => setAdminOpen(false)}
+            onOpenFullPage={goLogin}
+          />
+        </Suspense>
       )}
     </>
   );

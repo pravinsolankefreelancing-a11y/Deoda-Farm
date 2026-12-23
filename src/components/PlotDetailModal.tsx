@@ -37,6 +37,7 @@ export function PlotDetailModal({ plot, onClose }: PlotDetailModalProps) {
   const [email, setEmail] = useState('');
   const [preferredDate, setPreferredDate] = useState('');
   const [message, setMessage] = useState('');
+  const [website, setWebsite] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   const [formError, setFormError] = useState('');
@@ -58,7 +59,14 @@ export function PlotDetailModal({ plot, onClose }: PlotDetailModalProps) {
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setFormError('');
-    if (name.trim().length < 2 || phone.trim().replace(/\D/g, '').length < 7) {
+    const trimmedPhone = phone.trim();
+    const digits = trimmedPhone.replace(/\D/g, '');
+    if (
+      name.trim().length < 2 ||
+      !/^\+?[\d\s\-()]{7,20}$/.test(trimmedPhone) ||
+      digits.length < 8 ||
+      digits.length > 15
+    ) {
       setFormError(t.plotModal.formError);
       return;
     }
@@ -67,11 +75,12 @@ export function PlotDetailModal({ plot, onClose }: PlotDetailModalProps) {
       await submitInquiry({
         plotId: plot.id,
         plotNumber: plot.plotNumber,
-        name,
-        phone,
-        email: email || undefined,
+        name: name.trim(),
+        phone: trimmedPhone,
+        email: email.trim() || undefined,
         preferredDate: preferredDate || undefined,
-        message: message || undefined,
+        message: message.trim() || undefined,
+        website: website || undefined,
       });
       setSubmitted(true);
       setName('');
@@ -79,8 +88,13 @@ export function PlotDetailModal({ plot, onClose }: PlotDetailModalProps) {
       setEmail('');
       setPreferredDate('');
       setMessage('');
-    } catch {
-      setFormError('Could not save your request. Please call or message on WhatsApp.');
+      setWebsite('');
+    } catch (err) {
+      setFormError(
+        err instanceof Error && err.message
+          ? err.message
+          : 'Could not save your request. Please call or message on WhatsApp.'
+      );
     } finally {
       setSubmitting(false);
     }
@@ -383,6 +397,17 @@ export function PlotDetailModal({ plot, onClose }: PlotDetailModalProps) {
                   </div>
                 ) : (
                   <form onSubmit={handleSubmit} className="space-y-3 mt-3">
+                    {/* Honeypot anti-spam field hidden from humans */}
+                    <input
+                      type="text"
+                      name="website"
+                      value={website}
+                      onChange={(e) => setWebsite(e.target.value)}
+                      tabIndex={-1}
+                      autoComplete="off"
+                      aria-hidden="true"
+                      className="hidden"
+                    />
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <input
                         type="text"

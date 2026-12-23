@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowUpRight,
   ChevronLeft,
   ChevronRight,
@@ -12,6 +13,7 @@ import {
   Pause,
   Phone,
   Play,
+  RefreshCw,
   Search,
   Shield,
   Sun,
@@ -65,7 +67,7 @@ export function HomePage({
   onOpenAdmin,
   cameraRef,
 }: HomePageProps) {
-  const { lang, toggleLang, plots, counts, settings } = useApp();
+  const { lang, toggleLang, plots, counts, settings, dataError, retryLoadPublicState } = useApp();
   const t = getT(lang);
 
   const [mapTheme, setMapTheme] = useState<MapTheme>(settings.defaultMapTheme ?? 'dark');
@@ -158,6 +160,15 @@ export function HomePage({
   const activeSanctionDate = settings.sanctionDate?.trim() || PROJECT_META.sanctionDate;
   const activeArchitect = settings.architect?.trim() || PROJECT_META.architect;
   const activeOwners = settings.ownersText?.trim() || PROJECT_META.owners[0];
+  const reraNumber = settings.reraNumber?.trim() || '';
+  const reraQrUrl =
+    settings.reraQrUrl?.trim() && isSafeAssetOrHttpUrl(settings.reraQrUrl)
+      ? settings.reraQrUrl.trim()
+      : '';
+  const reraWebsiteUrl =
+    settings.reraWebsiteUrl?.trim() && isSafeAssetOrHttpUrl(settings.reraWebsiteUrl)
+      ? settings.reraWebsiteUrl.trim()
+      : 'https://maharera.maharashtra.gov.in';
 
   const mapSectionRef = useRef<HTMLElement | null>(null);
 
@@ -323,6 +334,38 @@ export function HomePage({
       </header>
 
       <main>
+        {dataError && (
+          <div
+            role="alert"
+            className="bg-amber-500/12 border-b border-amber-500/40 px-5 lg:px-10 py-3"
+          >
+            <div className="max-w-[1360px] mx-auto flex flex-wrap items-center justify-between gap-3 text-xs text-amber-200">
+              <div className="flex items-center gap-2.5">
+                <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
+                <span>{t.hero.dataErrorBanner}</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <a
+                  href={buildTelUrl(settings.phoneNumber)}
+                  className="font-mono-num font-semibold underline hover:text-white whitespace-nowrap"
+                >
+                  {settings.phoneNumber}
+                </a>
+                <button
+                  type="button"
+                  onClick={() => {
+                    retryLoadPublicState();
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-md border border-amber-400/50 hover:bg-amber-500/20 text-amber-100 font-semibold cursor-pointer whitespace-nowrap"
+                >
+                  <RefreshCw className="w-3 h-3" />
+                  <span>{t.hero.retryBtn}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* HERO SECTION WITH INTERACTIVE ARCHITECTURAL SHOWCASE */}
         <section className="px-5 lg:px-10 pt-10 pb-12 lg:pt-12 lg:pb-16">
           <div className="max-w-[1360px] mx-auto space-y-10">
@@ -397,6 +440,19 @@ export function HomePage({
 
                   <p className="text-xs text-slate-500 font-mono-num">
                     {activeSanctionCode} · {activeSanctionDate}
+                    {reraNumber ? (
+                      <>
+                        {' · '}
+                        <a
+                          href={reraWebsiteUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="text-slate-400 hover:text-emerald-400 underline underline-offset-2"
+                        >
+                          {t.hero.reraLabel}: {reraNumber}
+                        </a>
+                      </>
+                    ) : null}
                   </p>
                 </div>
               </div>
@@ -424,6 +480,8 @@ export function HomePage({
                             src={slide.src}
                             alt={lang === 'mr' ? slide.titleMr : slide.titleEn}
                             referrerPolicy="no-referrer"
+                            loading={idx === 0 ? 'eager' : 'lazy'}
+                            decoding="async"
                             onError={() =>
                               setHeroImgErrors((prev) => ({ ...prev, [slide.id]: true }))
                             }
@@ -475,7 +533,7 @@ export function HomePage({
                   <div className="absolute inset-x-0 bottom-0 z-[2] bg-gradient-to-t from-black/90 via-black/45 to-transparent p-5 flex items-end justify-between gap-4">
                     <div className="min-w-0">
                       <div className="text-[11px] text-emerald-300 font-mono-num">
-                        {String(heroSlideIdx + 1).padStart(2, '0')} / {String(GALLERY_ITEMS.length).padStart(2, '0')} · {activeSurvey}
+                        {String(heroSlideIdx + 1).padStart(2, '0')} / {String(GALLERY_ITEMS.length).padStart(2, '0')} · {activeSurvey} · {t.gallery.illustrativeLabel}
                       </div>
                       <div className="text-sm sm:text-base font-semibold text-white mt-0.5 truncate">
                         {lang === 'mr' ? activeSlide.titleMr : activeSlide.titleEn}
@@ -897,6 +955,41 @@ export function HomePage({
                         {activeOwners}
                       </span>
                     </div>
+                    <div className="flex items-start justify-between gap-4 pt-2">
+                      <span className="text-slate-400">{t.hero.reraLabel}</span>
+                      <div className="text-right space-y-1.5">
+                        {reraNumber ? (
+                          <a
+                            href={reraWebsiteUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="font-mono-num text-emerald-400 hover:underline block"
+                          >
+                            {reraNumber}
+                          </a>
+                        ) : (
+                          <span className="text-amber-300/90 text-[11px] block">
+                            {t.hero.reraPendingNote}
+                          </span>
+                        )}
+                        {reraQrUrl && (
+                          <a
+                            href={reraWebsiteUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-block bg-white p-1 rounded border border-slate-700"
+                          >
+                            <img
+                              src={reraQrUrl}
+                              alt={t.hero.reraLabel}
+                              loading="lazy"
+                              decoding="async"
+                              className="w-16 h-16 object-contain"
+                            />
+                          </a>
+                        )}
+                      </div>
+                    </div>
                   </div>
                 </div>
 
@@ -966,8 +1059,13 @@ export function HomePage({
                       src={item.src}
                       alt={lang === 'mr' ? item.titleMr : item.titleEn}
                       referrerPolicy="no-referrer"
+                      loading="lazy"
+                      decoding="async"
                       className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
                     />
+                    <span className="absolute bottom-2.5 left-2.5 px-2 py-0.5 rounded bg-black/75 text-[10px] font-medium text-slate-200 tracking-wide">
+                      {t.gallery.illustrativeLabel}
+                    </span>
                     <span className="absolute top-3 right-3 w-8 h-8 rounded-lg bg-slate-950/75 border border-slate-700/80 flex items-center justify-center text-white opacity-0 group-hover:opacity-100 transition-opacity">
                       <Maximize2 className="w-3.5 h-3.5" />
                     </span>
@@ -1104,6 +1202,22 @@ export function HomePage({
             <p className="text-[11px] text-slate-500 pt-1">
               {settings.projectName} · {activeSurvey} · {activeAddress}
             </p>
+            <p className="text-[11px] text-slate-500">
+              {reraNumber ? (
+                <a
+                  href={reraWebsiteUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="hover:text-emerald-400 underline underline-offset-2 font-mono-num"
+                >
+                  {t.hero.reraLabel}: {reraNumber}
+                </a>
+              ) : (
+                <span>{t.hero.reraPendingNote}</span>
+              )}
+              {' · '}
+              <span>{t.gallery.illustrativeNote}</span>
+            </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-x-6 gap-y-3 text-xs text-slate-300">
@@ -1197,7 +1311,7 @@ export function HomePage({
                   {lang === 'mr' ? activeLightboxItem.titleMr : activeLightboxItem.titleEn}
                 </p>
                 <p className="text-xs text-slate-400 mt-0.5">
-                  {lang === 'mr' ? activeLightboxItem.specsMr : activeLightboxItem.specsEn}
+                  {lang === 'mr' ? activeLightboxItem.specsMr : activeLightboxItem.specsEn} · {t.gallery.illustrativeLabel}
                 </p>
               </div>
               <span className="font-mono-num text-xs text-emerald-400">

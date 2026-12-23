@@ -17,6 +17,7 @@ export function SiteVisitForm({ preselectedPlot }: SiteVisitFormProps) {
   const [phone, setPhone] = useState('');
   const [preferredDate, setPreferredDate] = useState('');
   const [message, setMessage] = useState('');
+  const [website, setWebsite] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [submitted, setSubmitted] = useState(false);
@@ -32,8 +33,14 @@ export function SiteVisitForm({ preselectedPlot }: SiteVisitFormProps) {
     e.preventDefault();
     setError(null);
     const trimmedName = name.trim();
-    const digits = phone.replace(/[^\d]/g, '');
-    if (trimmedName.length < 2 || digits.length < 8) {
+    const trimmedPhone = phone.trim();
+    const digits = trimmedPhone.replace(/[^\d]/g, '');
+    if (
+      trimmedName.length < 2 ||
+      !/^\+?[\d\s\-()]{7,20}$/.test(trimmedPhone) ||
+      digits.length < 8 ||
+      digits.length > 15
+    ) {
       setError(t.plotModal.formError);
       return;
     }
@@ -45,15 +52,17 @@ export function SiteVisitForm({ preselectedPlot }: SiteVisitFormProps) {
         plotId: picked ? picked.id : 'general-site-visit',
         plotNumber: picked ? picked.plotNumber : 'General',
         name: trimmedName,
-        phone: phone.trim(),
+        phone: trimmedPhone,
         preferredDate: preferredDate || undefined,
         message: message.trim() || undefined,
+        website: website || undefined,
       });
       setSubmitted(true);
       setName('');
       setPhone('');
       setPreferredDate('');
       setMessage('');
+      setWebsite('');
     } catch (err) {
       setError(err instanceof Error ? err.message : t.plotModal.formError);
     } finally {
@@ -89,6 +98,18 @@ export function SiteVisitForm({ preselectedPlot }: SiteVisitFormProps) {
         <h3 className="font-display text-xl font-bold text-white">{t.visitForm.title}</h3>
         <p className="text-xs text-slate-400">{t.visitForm.subtitle}</p>
       </div>
+
+      {/* Honeypot anti-spam field hidden from humans */}
+      <input
+        type="text"
+        name="website"
+        value={website}
+        onChange={(e) => setWebsite(e.target.value)}
+        tabIndex={-1}
+        autoComplete="off"
+        aria-hidden="true"
+        className="hidden"
+      />
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <div className="space-y-1">
