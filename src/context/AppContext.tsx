@@ -146,7 +146,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     architect: PROJECT_META.architect,
     ownersText: PROJECT_META.owners[0],
     cadPdfUrl: PROJECT_META.cadPdfUrl,
-    defaultMapTheme: 'dark',
+    defaultMapTheme: 'light',
     showPrices: true,
     colorLegend: {},
     reraNumber: '',
@@ -177,7 +177,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (settings.projectName) {
-      document.title = `${settings.projectName} — Interactive 3D Residential Plot Masterplan`;
+      document.title = `${settings.projectName} | Premium Residential Plots in Etkheda, Aurangabad`;
     }
   }, [settings.projectName]);
 

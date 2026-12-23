@@ -3,21 +3,31 @@
 
 @layer base {
   :root {
-    --font-display: 'Plus Jakarta Sans', 'Noto Sans Devanagari', system-ui, sans-serif;
+    --dg-forest: #172B25;
+    --dg-forest-2: #254638;
+    --dg-ivory: #F5F3ED;
+    --dg-cream: #EBE5D9;
+    --dg-gold: #C4A46B;
+    --dg-charcoal: #333B35;
+    --dg-white: #FFFFFF;
+    --dg-muted: #85877F;
+
+    --font-display: 'DM Serif Display', 'Noto Sans Devanagari', Georgia, serif;
     --font-body: 'Manrope', 'Noto Sans Devanagari', system-ui, sans-serif;
-    --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
+    --font-mono: 'Manrope', 'Noto Sans Devanagari', system-ui, sans-serif;
   }
 
   html {
     scroll-behavior: smooth;
-    background-color: #04070f;
-    color: #eef2f6;
+    background-color: var(--dg-ivory);
+    color: var(--dg-charcoal);
     font-family: var(--font-body);
   }
 
   body {
     overflow-x: hidden;
-    background-color: #04070f;
+    background-color: var(--dg-ivory);
+    color: var(--dg-charcoal);
     font-family: var(--font-body);
   }
 
@@ -26,7 +36,7 @@
   }
 
   .font-mono-num {
-    font-family: var(--font-mono);
+    font-family: var(--font-body);
     font-variant-numeric: tabular-nums;
   }
 
@@ -35,78 +45,92 @@
   }
 }
 
-/* Crisp custom scrollbars for dark editorial interface */
+/* Subtle architectural scrollbar */
 ::-webkit-scrollbar {
   width: 8px;
   height: 8px;
 }
 
 ::-webkit-scrollbar-track {
-  background: #070c18;
+  background: #EBE5D9;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #1e293b;
+  background: #B8B09F;
   border-radius: 4px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #334155;
+  background: #85877F;
 }
 
-/* Prevent horizontal overflow and balance display headings */
+/* Balanced editorial headings */
 .text-balance {
   text-wrap: balance;
 }
 
-/* Subtle compositor-only hero architectural pan/zoom */
+/* Restrained compositor-only hero image drift */
 @keyframes hero-pan {
   0% {
-    transform: scale(1.01);
+    transform: scale(1.0);
   }
   100% {
-    transform: scale(1.07);
+    transform: scale(1.05);
   }
 }
 
 .animate-hero-pan {
-  animation: hero-pan 9s ease-out forwards;
+  animation: hero-pan 11s ease-out forwards;
   will-change: transform;
 }
 
-/* Sleek styled range inputs for estimator */
+/* Refined subtle range slider for EMI estimator */
 input[type='range'].studio-slider {
   -webkit-appearance: none;
   appearance: none;
   height: 4px;
   border-radius: 9999px;
-  background: #1e293b;
+  background: #DDD5C7;
   outline: none;
 }
 
 input[type='range'].studio-slider::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
-  width: 16px;
-  height: 16px;
+  width: 18px;
+  height: 18px;
   border-radius: 9999px;
-  background: #10b981;
-  border: 2px solid #04070f;
+  background: #172B25;
+  border: 2px solid #C4A46B;
   cursor: pointer;
-  transition: transform 150ms cubic-bezier(0.16, 1, 0.3, 1);
+  transition: transform 160ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 input[type='range'].studio-slider::-webkit-slider-thumb:hover {
-  transform: scale(1.15);
+  transform: scale(1.12);
 }
 
 input[type='range'].studio-slider::-moz-range-thumb {
-  width: 16px;
-  height: 16px;
+  width: 18px;
+  height: 18px;
   border-radius: 9999px;
-  background: #10b981;
-  border: 2px solid #04070f;
+  background: #172B25;
+  border: 2px solid #C4A46B;
   cursor: pointer;
+}
+
+/* Safe-area bottom padding helper */
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+/* Hide scrollbars on touch carousels while keeping smooth swipe */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
