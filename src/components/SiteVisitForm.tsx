@@ -12,7 +12,11 @@ export function SiteVisitForm({ preselectedPlot }: SiteVisitFormProps) {
   const { lang, plots, submitInquiry } = useApp();
   const t = getT(lang);
 
-  const [selectedPlotId, setSelectedPlotId] = useState<string>(preselectedPlot?.id ?? '');
+  const selectablePlots = plots.filter((p) => p.status !== 'sold');
+
+  const [selectedPlotId, setSelectedPlotId] = useState<string>(
+    preselectedPlot && preselectedPlot.status !== 'sold' ? preselectedPlot.id : ''
+  );
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
   const [preferredDate, setPreferredDate] = useState('');
@@ -24,10 +28,18 @@ export function SiteVisitForm({ preselectedPlot }: SiteVisitFormProps) {
 
   useEffect(() => {
     if (preselectedPlot?.id) {
-      setSelectedPlotId(preselectedPlot.id);
+      setSelectedPlotId(preselectedPlot.status !== 'sold' ? preselectedPlot.id : '');
       setSubmitted(false);
     }
-  }, [preselectedPlot?.id]);
+  }, [preselectedPlot?.id, preselectedPlot?.status]);
+
+  useEffect(() => {
+    if (!selectedPlotId) return;
+    const match = plots.find((p) => p.id === selectedPlotId);
+    if (match && match.status === 'sold') {
+      setSelectedPlotId('');
+    }
+  }, [plots, selectedPlotId]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -45,7 +57,12 @@ export function SiteVisitForm({ preselectedPlot }: SiteVisitFormProps) {
       return;
     }
 
-    const picked = plots.find((p) => p.id === selectedPlotId);
+    const picked = selectablePlots.find((p) => p.id === selectedPlotId);
+    if (selectedPlotId && !picked) {
+      setSelectedPlotId('');
+      setError(t.plotModal.soldInquiryBlocked);
+      return;
+    }
     setSubmitting(true);
     try {
       await submitInquiry({
@@ -153,7 +170,7 @@ export function SiteVisitForm({ preselectedPlot }: SiteVisitFormProps) {
             className="w-full px-3.5 py-2.5 rounded-lg bg-[#050b17] border border-slate-800 focus:border-emerald-500/70 focus:outline-none text-sm text-white cursor-pointer"
           >
             <option value="">{t.visitForm.anyPlot}</option>
-            {plots.map((p) => (
+            {selectablePlots.map((p) => (
               <option key={p.id} value={p.id}>
                 {t.plotModal.plotLabel} {p.plotNumber} · {p.areaSqm.toFixed(0)} m² ({t.status[p.status]})
               </option>

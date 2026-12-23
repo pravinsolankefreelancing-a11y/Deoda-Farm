@@ -309,3 +309,85 @@ test('saves inquiry before GHL sync and reports partial status when tags/note fa
     globalThis.fetch = originalFetch;
   }
 });
+
+test('blocks inquiries for already sold plots (default-sold and admin-marked sold)', async () => {
+  const store = createMemoryStore();
+  // Default-sold plot '06'
+  const defaultSoldRes = await handleApiRequest(
+    makeReq('/api/inquiries', 'POST', {
+      plotId: '06',
+      plotNumber: '06',
+      name: 'Buyer One',
+      phone: '+91 9876543210',
+    }),
+    store,
+    '10.0.4.1'
+  );
+  assert.equal(defaultSoldRes.status, 409);
+  assert.equal(store.data.inquiries.length, 0);
+
+  // Admin marks '03' sold, inquiry rejected; admin reopens '06' to available, inquiry accepted
+  await withEnv(
+    {
+      ADMIN_USERNAME: 'owner@example.com',
+      ADMIN_PASSWORD: 'StrongPassword#2026',
+      SESSION_SECRET: 'test-secret-key-123456',
+    },
+    async () => {
+      const loginRes = await handleApiRequest(
+        makeReq('/api/auth/login', 'POST', {
+          username: 'owner@example.com',
+          password: 'StrongPassword#2026',
+        }),
+        store,
+        '10.0.4.2'
+      );
+      const { token } = (await loginRes.json()) as { token: string };
+
+      await handleApiRequest(
+        makeReq(
+          '/api/plots/03',
+          'PUT',
+          { status: 'sold', ratePerSqFt: 1850 },
+          { authorization: `Bearer ${token}` }
+        ),
+        store,
+        '10.0.4.2'
+      );
+      const markedSoldRes = await handleApiRequest(
+        makeReq('/api/inquiries', 'POST', {
+          plotId: '03',
+          plotNumber: '03',
+          name: 'Buyer Two',
+          phone: '+91 9876543211',
+        }),
+        store,
+        '10.0.4.3'
+      );
+      assert.equal(markedSoldRes.status, 409);
+
+      await handleApiRequest(
+        makeReq(
+          '/api/plots/06',
+          'PUT',
+          { status: 'available', ratePerSqFt: 1850 },
+          { authorization: `Bearer ${token}` }
+        ),
+        store,
+        '10.0.4.2'
+      );
+      const reopenedRes = await handleApiRequest(
+        makeReq('/api/inquiries', 'POST', {
+          plotId: '06',
+          plotNumber: '06',
+          name: 'Buyer Three',
+          phone: '+91 9876543212',
+        }),
+        store,
+        '10.0.4.4'
+      );
+      assert.equal(reopenedRes.status, 201);
+      assert.equal(store.data.inquiries.length, 1);
+    }
+  );
+});

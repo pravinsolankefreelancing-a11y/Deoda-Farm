@@ -137,6 +137,9 @@ const VALID_PLOT_IDS: ReadonlySet<string> = new Set([
   '38', '39', '40', '41', '42', '43', '44', '45', '46', '47',
   '48', '49', '50', '51',
 ]);
+const DEFAULT_SOLD_PLOT_IDS: ReadonlySet<string> = new Set([
+  '06', '12', '18A', '21', '31', '39', '50',
+]);
 const ALLOWED_GHL_HOSTS: ReadonlySet<string> = new Set([
   'services.leadconnectorhq.com',
   'rest.gohighlevel.com',
@@ -862,9 +865,15 @@ export async function handleApiRequest(
         return json(400, { error: 'Please provide a valid visit date (YYYY-MM-DD).' });
       }
 
-      await recordRateHit(adapter, inquiryRateKey, INQUIRY_WINDOW_MS);
-
       const store = await adapter.load();
+      if (!isGeneralVisit) {
+        const liveStatus = store.plots[normalizedPlotId]?.status;
+        const effectiveStatus = liveStatus ?? (DEFAULT_SOLD_PLOT_IDS.has(normalizedPlotId) ? 'sold' : 'available');
+        if (effectiveStatus === 'sold') {
+          return json(409, { error: 'This plot has already been sold and is no longer available for inquiry.' });
+        }
+      }
+      await recordRateHit(adapter, inquiryRateKey, INQUIRY_WINDOW_MS);
       const nowMs = Date.now();
       const ghlConfigured = getGhlConfig().enabled;
       const record: StoredInquiry = {

@@ -574,8 +574,10 @@ export function PlotExplorerSection({
                   </a>
                   <button
                     type="button"
+                    disabled={estimatorPlot.status === 'sold'}
                     onClick={() => onRequestVisit(estimatorPlot)}
-                    className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-lg border border-slate-700 hover:border-slate-500 text-white font-semibold text-xs transition-colors cursor-pointer whitespace-nowrap"
+                    title={estimatorPlot.status === 'sold' ? t.plotModal.soldInquiryBlocked : undefined}
+                    className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-lg border border-slate-700 hover:border-slate-500 disabled:opacity-45 disabled:cursor-not-allowed disabled:hover:border-slate-700 text-white font-semibold text-xs transition-colors cursor-pointer whitespace-nowrap"
                   >
                     <span>{t.explorer.bookVisitBtn}</span>
                   </button>

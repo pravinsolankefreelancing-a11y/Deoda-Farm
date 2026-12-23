@@ -59,6 +59,10 @@ export function PlotDetailModal({ plot, onClose }: PlotDetailModalProps) {
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setFormError('');
+    if (plot.status === 'sold') {
+      setFormError(t.plotModal.soldInquiryBlocked);
+      return;
+    }
     const trimmedPhone = phone.trim();
     const digits = trimmedPhone.replace(/\D/g, '');
     if (
@@ -390,7 +394,11 @@ export function PlotDetailModal({ plot, onClose }: PlotDetailModalProps) {
 
             {formOpen && (
               <div className="px-4 pb-4 pt-1 border-t border-slate-800">
-                {submitted ? (
+                {plot.status === 'sold' ? (
+                  <div className="p-3.5 rounded-lg bg-rose-500/10 border border-rose-500/30 text-sm text-rose-200 mt-3">
+                    {t.plotModal.soldInquiryBlocked}
+                  </div>
+                ) : submitted ? (
                   <div className="flex items-start gap-2.5 p-3.5 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-sm text-emerald-200 mt-3">
                     <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" />
                     <span>{t.plotModal.formSuccess}</span>
