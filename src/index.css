@@ -1,6 +1,13 @@
 @import "tailwindcss";
 @custom-variant dark (&:where(.dark, .dark *));
 
+@theme {
+  --font-display: "DM Serif Display", "Noto Sans Devanagari", Georgia, serif;
+  --font-serif: "DM Serif Display", "Noto Sans Devanagari", Georgia, serif;
+  --font-sans: "Manrope", "Noto Sans Devanagari", system-ui, -apple-system, sans-serif;
+  --font-mono: "Manrope", "Noto Sans Devanagari", system-ui, -apple-system, sans-serif;
+}
+
 @layer base {
   :root {
     --dg-forest: #172B25;
@@ -12,9 +19,9 @@
     --dg-white: #FFFFFF;
     --dg-muted: #85877F;
 
-    --font-display: 'DM Serif Display', 'Noto Sans Devanagari', Georgia, serif;
-    --font-body: 'Manrope', 'Noto Sans Devanagari', system-ui, sans-serif;
-    --font-mono: 'Manrope', 'Noto Sans Devanagari', system-ui, sans-serif;
+    --font-display: "DM Serif Display", "Noto Sans Devanagari", Georgia, serif;
+    --font-body: "Manrope", "Noto Sans Devanagari", system-ui, -apple-system, sans-serif;
+    --font-mono: "Manrope", "Noto Sans Devanagari", system-ui, -apple-system, sans-serif;
   }
 
   html {
@@ -31,8 +38,14 @@
     font-family: var(--font-body);
   }
 
-  h1, h2, h3, h4, .font-display {
+  h1, h2 {
     font-family: var(--font-display);
+    font-weight: 400;
+  }
+
+  .font-display {
+    font-family: var(--font-display);
+    font-weight: 400;
   }
 
   .font-mono-num {
@@ -41,7 +54,7 @@
   }
 
   :lang(mr), .font-mr {
-    font-family: 'Noto Sans Devanagari', 'Manrope', system-ui, sans-serif;
+    font-family: "Noto Sans Devanagari", "Manrope", system-ui, sans-serif;
   }
 }
 

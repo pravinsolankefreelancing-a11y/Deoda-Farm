@@ -489,7 +489,7 @@ export function AdminPortalModal({
           )}
           <Shield className="w-5 h-5 text-[#1F7A4D] shrink-0" />
           <div className="min-w-0">
-            <h2 className="text-lg font-bold text-[#172B25] font-display truncate">
+            <h2 className="text-xl font-normal text-[#172B25] font-display truncate">
               {settings.projectName} · {t.admin.title}
             </h2>
             <p className="text-xs text-[#61655F] truncate">{t.admin.subtitle}</p>
@@ -546,7 +546,7 @@ export function AdminPortalModal({
               <div className="w-12 h-12 rounded-xl bg-[#EDF6F0] border border-[#1F7A4D]/40 flex items-center justify-center">
                 <KeyRound className="w-6 h-6 text-[#1F7A4D]" />
               </div>
-              <h3 className="text-xl font-bold text-[#172B25] font-display">
+              <h3 className="text-2xl font-normal text-[#172B25] font-display">
                 {needsSetup ? t.admin.setupTitle : t.admin.signInTitle}
               </h3>
               <p className="text-xs text-[#61655F] leading-relaxed">
@@ -1038,7 +1038,7 @@ export function AdminPortalModal({
               <form onSubmit={handleSaveSettings} className="max-w-4xl space-y-6">
                 {/* Group 1: Branding & Pricing */}
                 <div className="rounded-xl bg-[#EBE5D9] border border-[#DDD5C7] p-5 space-y-4">
-                  <h3 className="font-display text-sm font-bold text-[#172B25]">{t.admin.settingsGroupBranding}</h3>
+                  <h3 className="font-display text-lg font-normal text-[#172B25]">{t.admin.settingsGroupBranding}</h3>
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                     <div>
                       <label className="block text-xs text-[#61655F] mb-1.5">{t.admin.settingsProjectName}</label>
@@ -1133,7 +1133,7 @@ export function AdminPortalModal({
 
                 {/* Group 2: Contact & WhatsApp */}
                 <div className="rounded-xl bg-[#EBE5D9] border border-[#DDD5C7] p-5 space-y-4">
-                  <h3 className="font-display text-sm font-bold text-[#172B25]">{t.admin.settingsGroupContact}</h3>
+                  <h3 className="font-display text-lg font-normal text-[#172B25]">{t.admin.settingsGroupContact}</h3>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
                       <label className="block text-xs text-[#61655F] mb-1.5">{t.admin.settingsWhatsapp}</label>
@@ -1184,7 +1184,7 @@ export function AdminPortalModal({
 
                 {/* Group 3: Google Location & Map */}
                 <div className="rounded-xl bg-[#EBE5D9] border border-[#DDD5C7] p-5 space-y-4">
-                  <h3 className="font-display text-sm font-bold text-[#172B25]">{t.admin.settingsGroupLocation}</h3>
+                  <h3 className="font-display text-lg font-normal text-[#172B25]">{t.admin.settingsGroupLocation}</h3>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
                       <label className="block text-xs text-[#61655F] mb-1.5">{t.admin.settingsLatitude}</label>
@@ -1251,7 +1251,7 @@ export function AdminPortalModal({
 
                 {/* Group 4: Sanction & Layout Record */}
                 <div className="rounded-xl bg-[#EBE5D9] border border-[#DDD5C7] p-5 space-y-4">
-                  <h3 className="font-display text-sm font-bold text-[#172B25]">{t.admin.settingsGroupSanction}</h3>
+                  <h3 className="font-display text-lg font-normal text-[#172B25]">{t.admin.settingsGroupSanction}</h3>
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                     <div>
                       <label className="block text-xs text-[#61655F] mb-1.5">{t.admin.settingsSurveyNumber}</label>
@@ -1378,7 +1378,7 @@ export function AdminPortalModal({
             {tab === 'users' && isOwner && (
               <div className="max-w-4xl space-y-6">
                 <div className="space-y-1">
-                  <h3 className="font-display text-base font-bold text-[#172B25]">{t.admin.usersTitle}</h3>
+                  <h3 className="font-display text-xl font-normal text-[#172B25]">{t.admin.usersTitle}</h3>
                   <p className="text-xs text-[#61655F] leading-relaxed">{t.admin.usersDesc}</p>
                 </div>
 
@@ -1558,7 +1558,7 @@ export function AdminPortalModal({
             {/* CHANGE MY PASSWORD TAB */}
             {tab === 'password' && (
               <div className="max-w-md space-y-4">
-                <h3 className="font-display text-base font-bold text-[#172B25]">{t.admin.changePwdTitle}</h3>
+                <h3 className="font-display text-xl font-normal text-[#172B25]">{t.admin.changePwdTitle}</h3>
                 {user?.source === 'env' ? (
                   <p className="text-xs text-[#61655F] bg-[#EBE5D9] border border-[#DDD5C7] rounded-xl p-4">
                     {t.admin.envPwdNotice}

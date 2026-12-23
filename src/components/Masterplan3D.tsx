@@ -65,7 +65,7 @@ function createPlotLabelTexture(plotNumber: string, isLarge: boolean, isDark: bo
   if (ctx) {
     ctx.clearRect(0, 0, size, size);
     const fontSize = plotNumber.length >= 3 ? (isLarge ? 88 : 76) : isLarge ? 108 : 94;
-    ctx.font = `700 ${fontSize}px "IBM Plex Mono", "Space Grotesk", monospace`;
+    ctx.font = `700 ${fontSize}px "Manrope", system-ui, sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.lineJoin = 'round';
@@ -95,13 +95,13 @@ function createGroundTextTexture(
   const ctx = canvas.getContext('2d');
   if (ctx) {
     ctx.clearRect(0, 0, width, height);
-    ctx.font = `700 ${subText ? 34 : 38}px "Space Grotesk", sans-serif`;
+    ctx.font = `700 ${subText ? 34 : 38}px "Manrope", system-ui, sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillStyle = color;
     ctx.fillText(text, width / 2, subText ? height * 0.36 : height * 0.5);
     if (subText) {
-      ctx.font = `600 24px "IBM Plex Mono", monospace`;
+      ctx.font = `600 24px "Manrope", system-ui, sans-serif`;
       ctx.globalAlpha = 0.8;
       ctx.fillText(subText, width / 2, height * 0.7);
     }

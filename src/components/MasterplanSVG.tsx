@@ -273,7 +273,7 @@ export function MasterplanSVG({
                 paintOrder="stroke"
                 fontSize={plot.plotType === 'large' ? '4.8' : '3.3'}
                 fontWeight="700"
-                fontFamily="IBM Plex Mono, monospace"
+                fontFamily="Manrope, system-ui, sans-serif"
               >
                 {plot.plotNumber}
               </text>
